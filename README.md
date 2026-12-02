@@ -84,6 +84,10 @@ exists, so what a demonstrator shows is what a person gets. Run `action` first â
 
 All five are fictional, name no condition and no result, and carry no advice.
 
+Choose **3D** in right-shoulder Locate to see the tissue-coloured Atlas inside
+the app. The [design baseline and acceptance guide](docs/design/right-shoulder-atlas.md)
+shows which screen to review and how to run its checks from a checkout.
+
 **No API key needed.** Without one, the orchestrator runs fully offline on deterministic
 rules. Set `ANTHROPIC_API_KEY` in `packages/server/.env` to enable the model-backed
 localiser, which can only *propose* locations â€” never confirm them.

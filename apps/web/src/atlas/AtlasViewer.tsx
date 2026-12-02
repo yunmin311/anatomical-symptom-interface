@@ -25,7 +25,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { AtlasScene, type AtlasManifest, type SectionOptions } from './atlas-scene.ts';
+import { AtlasScene, RIGHT_SHOULDER_ATLAS_ROOT, type AtlasManifest, type SectionOptions } from './atlas-scene.ts';
 import {
   INITIAL_ATLAS_STATE,
   searchStructures,
@@ -42,17 +42,6 @@ import { SYSTEM_LABEL, type System } from './material-system.ts';
 import { PRIMARY_PRESETS, CAMERA_PRESETS, cueText, orientationCue, type PresetName } from './camera-presets.ts';
 import { coverageForRegion, coverageSentence, type SystemCoverage } from './coverage.ts';
 import type { FidelityPolicy } from './fidelity.ts';
-
-/**
- * The atlas asset root.
- *
- * Deliberately `anatomy/atlas/...`, not `anatomy/shoulder/right/`. The second path
- * holds the canonical per-mesh GLBs and the canonical manifest, which the product
- * embeds at build time; the viewer has no business reading either. Keeping the two
- * in different directories is what stops "just point the viewer at the other
- * manifest" from being a one-line change that destroys a shared contract.
- */
-const ASSET_ROOT = '/anatomy/atlas/shoulder/right/';
 
 const MODES: ReadonlyArray<{ id: AtlasMode; label: string; hint: string }> = [
   {
@@ -98,8 +87,9 @@ export function AtlasViewer() {
     const host = hostRef.current;
     if (!host) return;
 
+    let cancelled = false;
     const scene = new AtlasScene(host, {
-      assetRoot: ASSET_ROOT,
+      assetRoot: RIGHT_SHOULDER_ATLAS_ROOT,
       onHover: (id) => setState((s) => ({ ...s, hoveredId: id })),
       onSelect: (id) => handlePick(id),
       onCamera: (eye, target) => setCue(cueText(orientationCue({ eye, target }))),
@@ -113,15 +103,18 @@ export function AtlasViewer() {
     scene
       .load()
       .then(() => {
+        if (cancelled) return;
         setManifest(scene.manifest);
         scene.frameRegion('front');
         setReady(true);
       })
       .catch((err: unknown) => {
+        if (cancelled) return;
         setFailed(err instanceof Error ? err.message : String(err));
       });
 
     return () => {
+      cancelled = true;
       globalThis.removeEventListener('resize', onResize);
       scene.dispose();
       sceneRef.current = null;

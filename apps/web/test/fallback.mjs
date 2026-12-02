@@ -106,7 +106,7 @@ async function canCompleteLocate(page, label) {
   });
   const page = await open(context);
   await page.waitForTimeout(2500);
-  const banner = await page.locator('[data-testid="viewer-fallback"]').textContent().catch(() => null);
+  const banner = await page.getByTestId('surface-fallback-note').textContent({ timeout: 5000 }).catch(() => null);
   if (banner && /body map/i.test(banner)) ok(`fallback explained: "${banner.trim()}"`);
   else bad(`no fallback explanation shown (got ${banner})`);
   const mapVisible = await page.locator('[data-testid="bodymap-2d"]').isVisible();
@@ -126,7 +126,7 @@ async function canCompleteLocate(page, label) {
     canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
   });
   await page.waitForTimeout(800);
-  const banner = await page.locator('[data-testid="viewer-fallback"]').textContent().catch(() => null);
+  const banner = await page.getByTestId('surface-fallback-note').textContent({ timeout: 5000 }).catch(() => null);
   if (banner && /body map/i.test(banner)) ok(`context loss explained: "${banner.trim()}"`);
   else bad(`context loss not explained (got ${banner})`);
   const mapVisible = await page.locator('[data-testid="bodymap-2d"]').isVisible();

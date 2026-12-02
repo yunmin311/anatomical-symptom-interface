@@ -27,6 +27,7 @@ import {
 import { REGION_DEFAULT_VIEW, VIEW_LABEL } from './svg2d.ts';
 import { sidePhrase } from '../ui/presentation.ts';
 import { Body3d } from './Body3d.tsx';
+import { ShoulderAtlas } from './ShoulderAtlas.tsx';
 import type { ViewName } from './types.ts';
 import { ChoiceGroup } from '../ui/primitives.tsx';
 
@@ -180,6 +181,8 @@ export function BodyMap() {
   */
   const hasDerivedViews = location.region === ANATOMY2D_REGION && isActiveShowcaseRegion(location.region);
   const derivedView: DerivedViewName = DERIVED_VIEW[view] ?? 'front';
+  const hasShoulderAtlas = hasDerivedViews && location.side === 'right';
+  const atlasRequested = hasShoulderAtlas && surface === '3d';
 
   const showThreeD = surface === '3d' && threeDReady;
   /**
@@ -316,6 +319,18 @@ export function BodyMap() {
     setAnnounced(effect.announce);
   }
 
+  function reportThreeDStatus(next: WorkspaceStatus) {
+    setThreeDReady(next.mode === '3d');
+    setThreeDStatus(next);
+    const gaveUp =
+      next.mode === '2d' && next.ready &&
+      next.fallbackReason !== null && next.fallbackReason !== 'user-choice';
+    if (gaveUp) {
+      setSurface((current) => (current === '3d' ? '2d' : current));
+      setAnnounced(next.message ?? 'The 3D view could not start, so the body map is being used instead.');
+    }
+  }
+
   return (
     <section className="location-workbench" aria-label="Anatomical workspace">
       {/*
@@ -368,7 +383,7 @@ export function BodyMap() {
         can change about it".
       */}
       <div className="location-workbench__grid">
-        <div className={`viewer-panel${showThreeD ? ' viewer-panel--3d' : ''}`}>
+        <div className={`viewer-panel${showThreeD ? ' viewer-panel--3d' : ''}${atlasRequested ? ' viewer-panel--atlas' : ''}`}>
           <div className="viewer-toolbar">
             <div className="viewer-toolbar__views">
               <ChoiceGroup
@@ -413,43 +428,33 @@ export function BodyMap() {
               which is the one thing the product's strongest asset is not.
             */}
             <p className="viewer-toolbar__label" data-testid="surface-label">
-              {showThreeD ? 'Real 3D anatomy' : showDerived ? 'Anatomy maps · BodyParts3D' : 'Body map'}
+              {atlasRequested ? 'Right shoulder atlas' : showThreeD ? 'Real 3D anatomy' : showDerived ? 'Anatomy maps · BodyParts3D' : 'Body map'}
             </p>
           </div>
           <div className="viewer-canvas">
-            <div className="viewer-caption" hidden={showThreeD || showDerived}>
+            <div className="viewer-caption" hidden={showThreeD || showDerived || atlasRequested}>
               <span className="eyebrow">Schematic</span>
               <strong>{region.label}</strong>
               <span>{VIEW_LABEL[view]}</span>
             </div>
-            <Body3d
-              active={surface === '3d'}
-              side={location.side}
-              region={location.region}
-              onPick={handlePick}
-              onStatus={(next) => {
-                setThreeDReady(next.mode === '3d');
-                setThreeDStatus(next);
-                // Only a real failure moves the toolbar. The workspace emits a
-                // "not ready yet" status while mounting, and treating that as a
-                // failure would cancel the mount that was still in flight.
-                const gaveUp =
-                  next.mode === '2d' &&
-                  next.ready &&
-                  next.fallbackReason !== null &&
-                  next.fallbackReason !== 'user-choice';
-                if (gaveUp) {
-                  setSurface((current) => (current === '3d' ? '2d' : current));
-                  // The fallback message lives inside the 3D host, which unmounts
-                  // with the surface switch — so without this announcement the
-                  // failure would be silent: the map just changes under the user.
-                  setAnnounced(
-                    next.message ??
-                      'The 3D view could not start, so the body map is being used instead.',
-                  );
-                }
-              }}
-            />
+            {atlasRequested && (
+              <ShoulderAtlas
+                preset={derivedView}
+                indicatedIds={selected}
+                onIndicate={select}
+                onRemove={deselect}
+                onStatus={reportThreeDStatus}
+              />
+            )}
+            {!hasShoulderAtlas && (
+              <Body3d
+                active={surface === '3d'}
+                side={location.side}
+                region={location.region}
+                onPick={handlePick}
+                onStatus={reportThreeDStatus}
+              />
+            )}
             {/*
               THE DERIVED ANATOMY MAP. Real BodyParts3D orthographic renders with a
               hit grid, so a tap in 2D resolves to the same structure a click in 3D
@@ -473,10 +478,10 @@ export function BodyMap() {
             */}
             <svg
               viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
-              className={`bodymap__svg${showThreeD || showDerived ? ' is-hidden' : ''}`}
+              className={`bodymap__svg${showThreeD || showDerived || atlasRequested ? ' is-hidden' : ''}`}
               data-testid="bodymap-2d"
               role="img"
-              aria-hidden={showThreeD ? 'true' : undefined}
+              aria-hidden={showThreeD || atlasRequested ? 'true' : undefined}
               aria-label={`${region.label}, schematic ${VIEW_LABEL[view].toLowerCase()} view. Use the area buttons for keyboard selection.`}
               onClick={handleMapClick}
             >
@@ -533,7 +538,7 @@ export function BodyMap() {
               would sit at the bottom of the same stage and overlap, and the
               derived map's version is the one that names what it actually is.
             */}
-            {!showDerived && (
+            {!showDerived && !atlasRequested && (
               <span className="canvas-instruction">
                 {showThreeD
                   ? 'Tap a structure to indicate where you mean. The area buttons below always work.'
@@ -549,7 +554,7 @@ export function BodyMap() {
               The legend describes the 2D map's marks. Above a 3D viewer it was
               describing marks that are not on screen, so it is 2D-only now.
             */}
-            {!showThreeD && !showDerived && (
+            {!showThreeD && !showDerived && !atlasRequested && (
               <ul className="map-legend" aria-label="Map legend">
                 <li>
                   <span className="legend-mark legend-mark--candidate" />
@@ -634,25 +639,35 @@ export function BodyMap() {
             onChange={(next) => {
               setDepth(next);
               setAnnounced(
-                next === 'unknown'
-                  ? 'Depth not established, so every layer is shown'
-                  : `Depth set: ${DEPTH_OPTIONS.find((d) => d.value === next)?.hint}`,
+                atlasRequested
+                  ? `Depth: ${DEPTH_OPTIONS.find((d) => d.value === next)?.label}`
+                  : next === 'unknown'
+                    ? 'Depth not established, so every layer is shown'
+                    : `Depth set: ${DEPTH_OPTIONS.find((d) => d.value === next)?.hint}`,
               );
             }}
           />
-          <p className="location-controls__effect" data-testid="depth-effect">
-            <span className="eyebrow">What that shows you</span>
-            {DEPTH_EFFECT[location.depth]}. Depth is how the feeling reads, not a
-            tissue — it changes what you can see, never what the record claims is
-            involved.
-          </p>
-          <ul className="location-controls__layers" aria-label="Layers currently shown">
-            {TISSUE_LAYER_ORDER.filter((l) => visibleLayers.includes(l)).map((l) => (
-              <li key={l} data-testid={`visible-layer-${l}`}>
-                {l}
-              </li>
-            ))}
-          </ul>
+          {atlasRequested ? (
+            <p className="location-controls__effect" data-testid="depth-effect">
+              Describe how the discomfort feels. Use Anatomy layers to change what the model shows.
+            </p>
+          ) : (
+            <>
+              <p className="location-controls__effect" data-testid="depth-effect">
+                <span className="eyebrow">What that shows you</span>
+                {DEPTH_EFFECT[location.depth]}. Depth is how the feeling reads, not a
+                tissue — it changes what you can see, never what the record claims is
+                involved.
+              </p>
+              <ul className="location-controls__layers" aria-label="Layers currently shown">
+                {TISSUE_LAYER_ORDER.filter((layer) => visibleLayers.includes(layer)).map((layer) => (
+                  <li key={layer} data-testid={`visible-layer-${layer}`}>
+                    {layer}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
         </div>
         <aside className="location-inspector" aria-label="Location tools">
           <div className="inspector-switch" role="group" aria-label="Location tools">

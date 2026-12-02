@@ -349,15 +349,16 @@ describe('F. path ownership: the atlas never writes the canonical tree', () => {
     assert.match(refs[0]!, /CANONICAL_MANIFEST\s*=/, 'the one manifest.json reference must be the canonical read path');
   });
 
-  it('the viewer reads the atlas path, never the canonical one', () => {
-    const src = readFileSync(join(repoRoot, 'apps', 'web', 'src', 'atlas', 'AtlasViewer.tsx'), 'utf8');
-    assert.match(src, /\/anatomy\/atlas\/shoulder\/right\//);
-    assert.ok(
-      !/['"`]\/anatomy\/shoulder\/right\//.test(src),
-      'the viewer still points at the canonical asset root',
-    );
+  it('both viewers use the shared atlas path, never the canonical one', () => {
+    const web = join(repoRoot, 'apps', 'web', 'src');
+    const scene = readFileSync(join(web, 'atlas', 'atlas-scene.ts'), 'utf8');
+    assert.match(scene, /RIGHT_SHOULDER_ATLAS_ROOT = '\/anatomy\/atlas\/shoulder\/right\//);
+    for (const viewer of ['atlas/AtlasViewer.tsx', 'anatomy/ShoulderAtlas.tsx']) {
+      const src = readFileSync(join(web, viewer), 'utf8');
+      assert.match(src, /assetRoot: RIGHT_SHOULDER_ATLAS_ROOT/, viewer);
+      assert.doesNotMatch(src, /['"`]\/anatomy\/shoulder\/right\//, viewer);
+    }
 
-    const scene = readFileSync(join(repoRoot, 'apps', 'web', 'src', 'atlas', 'atlas-scene.ts'), 'utf8');
     assert.match(scene, /atlas-manifest\.json/, 'the scene must fetch the atlas manifest by name');
     assert.ok(
       !/\$\{this\.opts\.assetRoot\}manifest\.json/.test(scene),

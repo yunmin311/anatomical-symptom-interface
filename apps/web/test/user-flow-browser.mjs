@@ -25,6 +25,7 @@ const out = process.env.ASI_SCREENSHOTS || '/tmp/asi-flow-shots';
 mkdirSync(out, { recursive: true });
 
 const problems = [];
+const indicatedAtlasId = 'asi:shoulder.deltoid-acromial-part';
 let n = 0;
 const ok = (m) => console.log(`ok   ${m}`);
 const bad = (m) => {
@@ -71,6 +72,7 @@ try {
     const errors = [];
     page.on('pageerror', (e) => errors.push(String(e)));
     const at = ` at ${width}px`;
+    let savedEpisodeId;
 
     await page.goto(url);
     await page.waitForSelector('#root *', { timeout: 30_000 });
@@ -142,21 +144,13 @@ try {
       assert(await use.isDisabled(), 'the location could be used with no area chosen');
       await page.getByRole('button', { name: 'Front of shoulder' }).click();
       await page.getByLabel('Deep inside', { exact: true }).check();
-      await page.getByRole('button', { name: 'Structures', exact: true }).click();
-      // NOT conditional. This used to be `if (visible) click`, which made "the structure
-      // step did not happen" indistinguishable from "the structure step passed" -- and the
-      // check is named "area, depth, a structure and a pin", so a run that pointed at
-      // nothing while a structure was available reported success. Structure selection is
-      // the one step in this flow that only exists in 3D, so skipping it silently is
-      // exactly the substitution this project forbids.
-      const indicate = page.getByRole('button', { name: 'Indicate this structure' }).first();
-      await indicate.waitFor({ timeout: 10_000 });
-      await indicate.click();
-      await page
-        .locator('[data-testid^="candidate-"].candidate-item--selected')
-        .first()
-        .waitFor({ timeout: 10_000 });
-      await page.getByRole('button', { name: 'Area & pin', exact: true }).click();
+      await page.getByRole('radio', { name: '3D', exact: true }).check();
+      const atlas = page.getByTestId('viewer-3d');
+      await atlas.getByRole('combobox', { name: 'Structure' }).selectOption({
+        label: 'Acromial part of right deltoid',
+      });
+      await atlas.getByRole('button', { name: 'Indicate this structure' }).click();
+      await atlas.getByRole('button', { name: 'Remove indication' }).waitFor();
       // The pin control is inside a collapsed <details>, because an approximate pin is
       // optional detail rather than part of choosing an area. A gate that assumes it is
       // always visible will wait forever on a screen where it is correct to be hidden.
@@ -274,7 +268,19 @@ try {
         answered > 0,
         'the episode was saved with no answers at all; the interview was skipped, not completed',
       );
-      await page.getByRole('button', { name: 'Save & build summary' }).click();
+      const [created] = await Promise.all([
+        page.waitForResponse((response) =>
+          response.request().method() === 'POST' &&
+          new URL(response.url()).pathname === '/api/episodes' && response.status() === 201,
+        ),
+        page.getByRole('button', { name: 'Save & build summary' }).click(),
+      ]);
+      const episode = await created.json();
+      savedEpisodeId = episode.id;
+      assert(
+        episode.record.location.userSelectedStructureIds.includes(indicatedAtlasId),
+        'the saved episode lost the indicated Atlas structure',
+      );
       // The saved episode must be VISIBLE, not merely attempted: an async save that
       // never resolves leaves the button in place and looks identical from here.
       await page.getByRole('heading', { name: 'Pre-visit summary' }).waitFor({ timeout: 20_000 });
@@ -346,7 +352,18 @@ try {
         .first();
       await continueBtn.waitFor({ timeout: 10_000 });
 
-      await continueBtn.click();
+      const [reopened] = await Promise.all([
+        page.waitForResponse((response) =>
+          /\/api\/episodes\/[^/]+\/reopen$/.test(new URL(response.url()).pathname) && response.ok(),
+        ),
+        continueBtn.click(),
+      ]);
+      const { episode } = await reopened.json();
+      assert(episode.id === savedEpisodeId, 'history reopened a different episode');
+      assert(
+        episode.record.location.userSelectedStructureIds.includes(indicatedAtlasId),
+        'the reopened record lost the indicated Atlas structure',
+      );
       // Wait for the RECORD screen, not for an interview form. A reopened episode is
       // fully answered, so InterviewPanel returns its end state and renders no form at
       // all -- waiting for `.question__prompt` here waits for a control that will never

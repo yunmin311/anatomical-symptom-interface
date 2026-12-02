@@ -48,7 +48,14 @@ WEB_URL="http://127.0.0.1:$WEB_PORT"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/asi-gates-XXXXXX")
 DB="$WORK/gates.sqlite"
 EVIDENCE="$WORK/evidence"
-mkdir -p "$EVIDENCE"
+if [ -n "${ASI_GATE_EVIDENCE_ROOT:-}" ]; then
+  if ! mkdir -p -- "$ASI_GATE_EVIDENCE_ROOT" ||
+     ! EVIDENCE=$(mktemp -d "$ASI_GATE_EVIDENCE_ROOT/gates-$(date +%Y-%m-%d)-XXXXXX"); then
+    rmdir -- "$WORK"
+    exit 1
+  fi
+fi
+mkdir -p -- "$EVIDENCE" || exit 1
 
 # --- browser-gate tooling ------------------------------------------------------
 # playwright-core and a chromium build are large and are not a repo dependency.
@@ -120,16 +127,12 @@ cleanup() {
       echo "  !! :$p is still held by a process this run did not start; left running" >&2
   done
   wait 2>/dev/null
-  # The scratch DATABASE is always deleted: it is health-shaped data and it is in
-  # a temp dir. The evidence logs are kept when something failed, because "the
-  # a11y gate failed" with no output is a report nobody can act on.
-  #
-  # ASI_GATE_KEEP=1 keeps them on a CLEAN run too. Without it there is no way to
-  # read a passing gate's own output, which is what `scripts/gate-debug.sh` is
-  # for — it copies the logs out afterwards, and on a clean run this line had
-  # already removed the directory it was copying from, so the tool silently did
-  # nothing exactly when everything was fine.
-  if [ "$code" -ne 0 ] || [ "$fails" -gt 0 ] || [ "${#SKIPPED[@]}" -gt 0 ] || [ "${ASI_GATE_KEEP:-0}" = "1" ]; then
+  rm -f -- "$DB" "$DB-wal" "$DB-shm" "$DB-journal"
+  if [ -n "${ASI_GATE_EVIDENCE_ROOT:-}" ]; then
+    rm -rf -- "$WORK"
+    echo
+    echo "gate output kept in: $EVIDENCE"
+  elif [ "$code" -ne 0 ] || [ "$fails" -gt 0 ] || [ "${#SKIPPED[@]}" -gt 0 ] || [ "${ASI_GATE_KEEP:-0}" = "1" ]; then
     echo
     echo "gate output kept in: $EVIDENCE"
   else
