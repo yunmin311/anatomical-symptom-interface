@@ -15,7 +15,7 @@ Open `http://localhost:5173/` and enter “my right shoulder hurts when I lift m
 
 - Check the front view and drag to orbit. **Whole body** establishes orientation and **Shoulder** returns to the region. Toggle **Muscle** and inspect the bone beneath it.
 - Tap a mesh or use **Structure** with the keyboard. These actions inspect it. **Indicate this structure** records a mapped structure in the current location draft, and **Remove indication** reverses it. View-only structures such as the clavicle have no indication control.
-- Choose the area and continue. Save the episode and reopen it from the health map to inspect the recorded location. If the 3D assets or WebGL fail, Locate continues on the body map.
+- For a first visit, tap the model and read the inspected structure's name above it. **Choose symptom area** takes you to the existing area buttons. Pick the closest area and continue. You can use this shortcut without naming or indicating any structure. Save the episode and reopen it from the health map to inspect the recorded location. If the 3D assets or WebGL fail, Locate continues on the body map.
 - `/atlas.html` is the standalone reference for exploring models. Use the main app at `/` when accepting the product experience.
 
 The runtime Atlas GLBs and manifests are versioned. The BodyParts3D source archive is needed only for rebuilding derived assets. On the original workstation it lives under the primary checkout's `assets/anatomy/source/`. For another machine, set `ASI_BP3D_SOURCE` to the extracted source directory. See [anatomy assets](../../assets/anatomy/README.md) for the source and attribution. Keep original materials and health-shaped local databases out of commits.
