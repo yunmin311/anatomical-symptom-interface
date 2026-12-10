@@ -182,6 +182,8 @@ try {
     const box = await canvas.boundingBox();
     await canvas.click({ position: { x: box.width * 0.49, y: box.height * 0.55 } });
     if (!(await picker.inputValue()).startsWith('bp3d:')) bad('the canvas did not pick a real Atlas mesh');
+    const pickedName = await picker.locator('option:checked').innerText();
+    await viewer.getByText(`Inspecting: ${pickedName}`, { exact: true }).waitFor();
     if ((await indicatedIds(page)).length) bad('a canvas click recorded a structure without indication');
     await picker.selectOption({ label: 'Right clavicle' });
     await viewer.getByText('View only', { exact: true }).waitFor();
@@ -219,6 +221,18 @@ try {
         await narrow.close();
       }
     }
+  });
+
+  await check('the Atlas leads to an explicit area choice without recording the inspection', async () => {
+    await page.getByRole('button', { name: 'Structures', exact: true }).click();
+    await page.getByRole('button', { name: 'Choose symptom area' }).click();
+    const firstArea = page.getByRole('button', { name: /Front of shoulder/ });
+    if (!await firstArea.evaluate((el) => el === document.activeElement)) bad('focus missed the area choices');
+    const next = page.getByRole('button', { name: /Use this location/ });
+    if (await next.isEnabled()) bad('opening the choices recorded an area');
+    await firstArea.press('Enter');
+    if (!await next.isEnabled()) bad('choosing an area did not enable continuation');
+    if ((await indicatedIds(page)).length) bad('the area shortcut recorded a structure');
   });
 
   // "Body map", not "2D map": the Viewer group gained the derived anatomy map, which
