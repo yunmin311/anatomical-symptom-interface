@@ -13,9 +13,32 @@
   position: relative;
   height: clamp(390px, 62vh, 700px);
   overflow: hidden;
-  border-radius: 4px;
+  border-radius: 0 0 4px 4px;
   background: #0e0f11;
   color: #f4efe0;
+}
+
+.shoulder-atlas__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 12px;
+  border-radius: 4px 4px 0 0;
+  background: #232426;
+  color: #f4efe0;
+  font-size: 14px;
+}
+
+.shoulder-atlas__actions button {
+  flex: none;
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .shoulder-atlas__canvas {

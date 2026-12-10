@@ -28,10 +28,11 @@ interface ShoulderAtlasProps {
   indicatedIds: readonly string[];
   onIndicate: (id: string) => void;
   onRemove: (id: string) => void;
+  onChooseArea: () => void;
   onStatus: (status: WorkspaceStatus) => void;
 }
 
-export function ShoulderAtlas({ preset, indicatedIds, onIndicate, onRemove, onStatus }: ShoulderAtlasProps) {
+export function ShoulderAtlas({ preset, indicatedIds, onIndicate, onRemove, onChooseArea, onStatus }: ShoulderAtlasProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<AtlasScene | null>(null);
   const statusRef = useRef(onStatus);
@@ -126,6 +127,12 @@ export function ShoulderAtlas({ preset, indicatedIds, onIndicate, onRemove, onSt
 
   return (
     <div className="shoulder-atlas" data-testid="viewer-3d">
+      <div className="shoulder-atlas__actions">
+        <span role="status">
+          {selected ? `Inspecting: ${selected.label}` : 'Tap to inspect · drag to rotate'}
+        </span>
+        <button type="button" onClick={onChooseArea}>Choose symptom area</button>
+      </div>
       <div className="shoulder-atlas__stage">
         <div className="shoulder-atlas__canvas" ref={hostRef} data-testid={manifest ? 'viewer-3d-canvas' : undefined} />
         <p className="shoulder-atlas__title">Right shoulder</p>

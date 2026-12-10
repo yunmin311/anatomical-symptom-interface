@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import {
   getStructure,
   REGIONS,
@@ -152,6 +153,7 @@ export function BodyMap() {
   );
   const [pendingPoint, setPendingPoint] = useState<MapPoint | null>(location.point ?? null);
   const [inspector, setInspector] = useState<Inspector>('area');
+  const areaChoiceRef = useRef<HTMLButtonElement>(null);
   const [layer, setLayer] = useState('all');
   const [surface, setSurface] = useState<Surface>(defaultSurface);
   /**
@@ -443,6 +445,11 @@ export function BodyMap() {
                 indicatedIds={selected}
                 onIndicate={select}
                 onRemove={deselect}
+                onChooseArea={() => {
+                  // The Structures tab unmounts the area buttons. Mount them before moving focus.
+                  flushSync(() => setInspector('area'));
+                  areaChoiceRef.current?.focus();
+                }}
                 onStatus={reportThreeDStatus}
               />
             )}
@@ -701,6 +708,7 @@ export function BodyMap() {
                     return (
                       <button
                         key={sub.id}
+                        ref={sub.id === (pendingSub ?? region.subRegions[0]?.id) ? areaChoiceRef : undefined}
                         className={`subregion-option${isRecorded ? ' is-recorded' : ''}`}
                         aria-pressed={pendingSub === sub.id}
                         onClick={() => chooseSub(sub.id)}
@@ -896,7 +904,9 @@ export function BodyMap() {
               <span className="small">
                 {selected.length > 0
                   ? `${selected.length} structure${selected.length === 1 ? '' : 's'} indicated, waiting on an area.`
-                  : 'Use the buttons, or tap near an area.'}
+                  : atlasRequested
+                    ? 'Choose the closest area under Area & pin.'
+                    : 'Use the buttons, or tap near an area.'}
               </span>
             </p>
           )}
