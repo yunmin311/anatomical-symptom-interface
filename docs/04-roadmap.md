@@ -282,14 +282,31 @@ instead found four things in it:
       location, complete attributes, that can be saved and shown to a doctor."*
       So the showcase has evidence and **no A–T claim**: the checklist is either supplied
       or reconstructed and marked as reconstructed.
-- [ ] **The 2–3 minutes is unverified, and a script cannot verify it.** Measured, the
-      whole spine journey costs ~1.9s of *product* time at both 375 and 1440 — grounding,
-      locate, eight answers, review, save — which says the product itself adds no
-      measurable latency and stalls on nothing. It says nothing about whether the
-      journey *feels* like two minutes, because that is eight questions' worth of reading
-      and deciding by a person. The honest reading is "no overhead found", not "the
-      milestone is met". The plan's first open question is whether the 3D/anatomy
-      interaction is too heavy to be worth doing at all, and no timing script answers that.
+- [ ] **First use in 2–3 minutes (product plan §12).** The earlier scripted run measured
+      about 1.9 seconds of application time at 375 and 1440 px. Time spent reading,
+      locating the symptom and deciding what to record still needs a first-time participant.
+
+      1. Open the main app at `/` on a synthetic preview. Give someone new to ASI this
+         fictional scenario in their own language: “After exercise, my right shoulder
+         hurts deep inside when I raise my arm above shoulder height. It eases when I
+         lower it. Help me make a record I could show a doctor.” Let them enter it in
+         their own words and mark missing details as uncertain. Keep the scripted demo
+         and its click instructions closed.
+      2. Start the timer when they begin the task on the description screen. Let them
+         choose the body map or 3D. Stop when they have saved the record and can show
+         the summary. If they stop early or ask for help, note the screen, their words
+         and any help given. Keep the first attempt's time even if they try again.
+      3. After timing, reopen that episode from the health map. Check the right shoulder,
+         reported depth, movement trigger and relief against the scenario. Check that
+         unanswered details remain distinguishable and that any named selection matches
+         what the participant indicated. Ask which part of the location view helped or
+         got in the way.
+
+      Record the build, device, view used, elapsed time, assistance, and any discrepancy
+      in the saved summary. An unaided first attempt within three minutes with an accurate,
+      reopenable record meets this single-participant milestone. Keep clinician feedback
+      on the summary as a separate open question. The [Atlas design reference and engineering
+      checks](design/right-shoulder-atlas.md) cover the visual baseline for this exercise.
 - [ ] **Derived 2D anatomy for the other three regions.** Mechanical, and deliberately
       not started: one region was built to find out what the pipeline actually costs.
 - [ ] **Clinical review**, unchanged and external: the safety rules, the six-week
