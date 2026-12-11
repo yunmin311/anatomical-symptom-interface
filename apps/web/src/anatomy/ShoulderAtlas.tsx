@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { REGIONS } from '@asi/shared';
 import {
   AtlasScene,
@@ -8,7 +8,7 @@ import {
 } from '../atlas/atlas-scene.ts';
 import { INITIAL_ATLAS_STATE, toggleSystem } from '../atlas/atlas-state.ts';
 import { SYSTEM_BASE, SYSTEM_LABEL } from '../atlas/material-system.ts';
-import type { PresetName } from '../atlas/camera-presets.ts';
+import { CAMERA_PRESETS, facingOf, type PresetName } from '../atlas/camera-presets.ts';
 import type { WorkspaceStatus } from './workspace.ts';
 import './shoulder-atlas.css';
 
@@ -24,6 +24,7 @@ function recordableId(structure: ManifestStructure | undefined): string | null {
 }
 
 interface ShoulderAtlasProps {
+  toolbar: ReactNode;
   preset: PresetName;
   indicatedIds: readonly string[];
   onIndicate: (id: string) => void;
@@ -32,8 +33,9 @@ interface ShoulderAtlasProps {
   onStatus: (status: WorkspaceStatus) => void;
 }
 
-export function ShoulderAtlas({ preset, indicatedIds, onIndicate, onRemove, onChooseArea, onStatus }: ShoulderAtlasProps) {
+export function ShoulderAtlas({ toolbar, preset, indicatedIds, onIndicate, onRemove, onChooseArea, onStatus }: ShoulderAtlasProps) {
   const hostRef = useRef<HTMLDivElement>(null);
+  const directionRef = useRef<HTMLSpanElement>(null);
   const sceneRef = useRef<AtlasScene | null>(null);
   const statusRef = useRef(onStatus);
   statusRef.current = onStatus;
@@ -72,6 +74,11 @@ export function ShoulderAtlas({ preset, indicatedIds, onIndicate, onRemove, onCh
       scene = new AtlasScene(host, {
         assetRoot: RIGHT_SHOULDER_ATLAS_ROOT,
         onSelect: inspect,
+        onCamera: (eye, target) => {
+          const label = CAMERA_PRESETS[facingOf({ eye, target })].label + ' view';
+          const cue = directionRef.current;
+          if (cue && cue.textContent !== label) cue.textContent = label;
+        },
       });
     } catch {
       reportFailure('mount-failed', 'The 3D view could not start, so the body map is being used instead.');
@@ -127,65 +134,78 @@ export function ShoulderAtlas({ preset, indicatedIds, onIndicate, onRemove, onCh
 
   return (
     <div className="shoulder-atlas" data-testid="viewer-3d">
-      <div className="shoulder-atlas__actions">
-        <span role="status">
-          {selected ? `Inspecting: ${selected.label}` : 'Tap to inspect · drag to rotate'}
-        </span>
-        <button type="button" onClick={onChooseArea}>Choose symptom area</button>
-      </div>
-      <div className="shoulder-atlas__stage">
-        <div className="shoulder-atlas__canvas" ref={hostRef} data-testid={manifest ? 'viewer-3d-canvas' : undefined} />
-        <p className="shoulder-atlas__title">Right shoulder</p>
-        <p className={manifest ? 'sr-only' : 'shoulder-atlas__loading'} role="status" data-testid="viewer-status">
-          {manifest ? '3D viewer active.' : 'Loading right shoulder anatomy…'}
-        </p>
-      </div>
-      {manifest && (
-        <div className="shoulder-atlas__controls">
-          <div className="shoulder-atlas__framing" role="group" aria-label="Model framing">
-            <button type="button" aria-pressed={framing === 'region'} onClick={() => setFraming('region')}>
-              Shoulder
-            </button>
-            <button type="button" aria-pressed={framing === 'body'} onClick={() => setFraming('body')}>
-              Whole body
-            </button>
-          </div>
-          <fieldset className="shoulder-atlas__layers">
-            <legend>Anatomy layers</legend>
-            {LAYERS.map((system) => (
-              <label key={system}>
-                <input
-                  type="checkbox"
-                  checked={state.systemVisibility[system] !== false}
-                  onChange={() => setState((previous) => toggleSystem(previous, system))}
-                />
-                <span className="shoulder-atlas__swatch" style={{ backgroundColor: SYSTEM_BASE[system] }} aria-hidden="true" />
-                {SYSTEM_LABEL[system]}
-              </label>
-            ))}
-          </fieldset>
-          <div className="shoulder-atlas__structure">
-            <label>
-              Structure
-              <select value={selectedId ?? ''} onChange={(event) => inspect(event.target.value || null)}>
-                <option value="">Choose a structure</option>
-                {structures.map((structure) => <option key={structure.id} value={structure.id}>{structure.label}</option>)}
-              </select>
-            </label>
-            {selectedCanonicalId ? (
-              <button
-                type="button"
-                onClick={() => isIndicated ? onRemove(selectedCanonicalId) : onIndicate(selectedCanonicalId)}
-              >
-                {isIndicated ? 'Remove indication' : 'Indicate this structure'}
-              </button>
-            ) : selected ? <p>View only</p> : null}
-          </div>
-          <p className="shoulder-atlas__credit" data-testid="anatomy-attribution">
-            {manifest.provenance.attribution} · {manifest.provenance.licence}
+      <div className="shoulder-atlas__model">
+        <div className="shoulder-atlas__stage">
+          <div className="shoulder-atlas__canvas" ref={hostRef} data-testid={manifest ? 'viewer-3d-canvas' : undefined} />
+          <span className="shoulder-atlas__direction" ref={directionRef} />
+          <p className={manifest ? 'sr-only' : 'shoulder-atlas__loading'} role="status" data-testid="viewer-status">
+            {manifest ? '3D viewer active.' : 'Loading right shoulder anatomy…'}
           </p>
         </div>
-      )}
+        <div className="shoulder-atlas__actions">
+          <span role="status">
+            {selected ? `Inspecting: ${selected.label}` : 'Tap to inspect · drag to rotate'}
+          </span>
+          <button type="button" onClick={onChooseArea}>Choose symptom area</button>
+        </div>
+      </div>
+      <aside className="shoulder-atlas__controls" aria-label="Atlas controls">
+        {manifest && (
+          <>
+            <div className="shoulder-atlas__framing" role="group" aria-label="Model framing">
+              <span className="shoulder-atlas__label">Model framing</span>
+              <button type="button" aria-pressed={framing === 'region'} onClick={() => setFraming('region')}>
+                Shoulder
+              </button>
+              <button type="button" aria-pressed={framing === 'body'} onClick={() => setFraming('body')}>
+                Whole body
+              </button>
+            </div>
+            <fieldset className="shoulder-atlas__layers">
+              <legend>Anatomy layers</legend>
+              {LAYERS.map((system) => (
+                <label key={system}>
+                  <input
+                    type="checkbox"
+                    checked={state.systemVisibility[system] !== false}
+                    onChange={() => setState((previous) => toggleSystem(previous, system))}
+                  />
+                  <span className="shoulder-atlas__swatch" style={{ backgroundColor: SYSTEM_BASE[system] }} aria-hidden="true" />
+                  {SYSTEM_LABEL[system]}
+                  <span className="shoulder-atlas__count" aria-hidden="true">
+                    {structures.filter((structure) => structure.presentationSystem === system).length}
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+          </>
+        )}
+        {toolbar}
+        {manifest && (
+          <>
+            <div className="shoulder-atlas__structure">
+              <label>
+                Structure
+                <select value={selectedId ?? ''} onChange={(event) => inspect(event.target.value || null)}>
+                  <option value="">Choose a structure</option>
+                  {structures.map((structure) => <option key={structure.id} value={structure.id}>{structure.label}</option>)}
+                </select>
+              </label>
+              {selectedCanonicalId ? (
+                <button
+                  type="button"
+                  onClick={() => isIndicated ? onRemove(selectedCanonicalId) : onIndicate(selectedCanonicalId)}
+                >
+                  {isIndicated ? 'Remove indication' : 'Indicate this structure'}
+                </button>
+              ) : selected ? <p>View only</p> : null}
+            </div>
+            <p className="shoulder-atlas__credit" data-testid="anatomy-attribution">
+              {manifest.provenance.attribution} · {manifest.provenance.licence}
+            </p>
+          </>
+        )}
+      </aside>
     </div>
   );
 }

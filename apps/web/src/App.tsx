@@ -112,7 +112,9 @@ export function App() {
           title={
             summary && stage === "review"
               ? "A record to take with you"
-              : TITLES[stage]
+              : stage === "locate" && record.location.region === "shoulder" && record.location.side === "right"
+                ? "Right shoulder"
+                : TITLES[stage]
           }
         />
         {stage !== "history" && (
