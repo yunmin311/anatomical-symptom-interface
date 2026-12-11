@@ -45,7 +45,7 @@ for (const width of [1440, 768, 375]) {
   const page = await context.newPage();
   page.on('pageerror', (e) => problems.push(`[${width}] page error: ${e.message}`));
 
-  // 2D map, the default on a phone and the fallback everywhere.
+  // 2D map, available from the viewer controls and as the 3D fallback.
   await reachLocate(page);
   await page.getByRole('radio', { name: 'Body map', exact: true }).check();
   await page.locator('.subregion-option', { hasText: 'Front of shoulder' }).first().click();

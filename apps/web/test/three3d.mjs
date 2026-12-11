@@ -73,7 +73,8 @@ try {
   await reachLocate();
 
   await check('3D surface is offered and a canvas is present', async () => {
-    await page.getByRole('radio', { name: '3D', exact: true }).check();
+    if (!await page.getByRole('radio', { name: '3D', exact: true }).isChecked())
+      bad('a right shoulder entry did not open the model');
     await page.locator('[data-testid="viewer-3d-canvas"]').waitFor();
     const canvas = page.locator('[data-testid="viewer-3d-canvas"] canvas');
     if (await canvas.count()) ok('WebGL canvas was created');
@@ -165,6 +166,12 @@ try {
 
   await check('the main product draws the Atlas tissue colours before using a control', async () => {
     const fullMuscle = await musclePixels(page, 150);
+    const stage = await page.getByTestId('viewer-3d-canvas').boundingBox();
+    const layers = await page.getByRole('group', { name: 'Anatomy layers' }).boundingBox();
+    if (!stage || !layers || stage.y > 180 || layers.x < stage.x + stage.width - 2 ||
+        layers.y + layers.height > page.viewportSize().height)
+      bad('the desktop model and its layer controls are not together on the first screen');
+    else ok(`desktop model begins at ${Math.round(stage.y)}px, layers end at ${Math.round(layers.y + layers.height)}px`);
     await page.screenshot({ path: `${out}/locate-3d-1440.png`, fullPage: false });
     const muscle = page.getByRole('group', { name: 'Anatomy layers' }).getByRole('checkbox', { name: 'Muscle' });
     await muscle.uncheck();
@@ -203,9 +210,12 @@ try {
       const narrow = await browser.newPage({ viewport: { width, height: 850 } });
       try {
         await reachLocate(narrow);
-        await narrow.getByRole('radio', { name: '3D', exact: true }).check();
+        if (!await narrow.getByRole('radio', { name: '3D', exact: true }).isChecked())
+          bad(`${width}px: right shoulder did not start on the Atlas`);
         await musclePixels(narrow, 150);
         const stage = await narrow.getByTestId('viewer-3d-canvas').boundingBox();
+        if (stage && stage.y > 180) bad(`${width}px: model starts at ${stage.y}px`);
+        await narrow.screenshot({ path: `${out}/atlas-first-screen-${width}.png` });
         if (!stage || stage.width < width * 0.75 || stage.height < 340)
           bad(`${width}px: the model was reduced to a thumbnail`);
         if (await narrow.evaluate(() => document.documentElement.scrollWidth > innerWidth))
