@@ -52,6 +52,13 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+export async function readEpisodeSummary(id: string, signal?: AbortSignal): Promise<PreVisitSummary> {
+  const { summary } = await api<{ summary: PreVisitSummary }>(
+    `/episodes/${encodeURIComponent(id)}/summary`, { signal },
+  );
+  return summary;
+}
+
 export const anatomy = new Svg2dAnatomyAdapter();
 
 /**
@@ -476,14 +483,14 @@ export const useSession = create<SessionState>((set, get) => {
           id = ep.id;
           set({ episodeId: ep.id });
           // The create call already wrote the location and answers.
-          const { summary } = await api<{ summary: PreVisitSummary }>(`/episodes/${ep.id}/summary`);
+          const summary = await readEpisodeSummary(ep.id);
           set({ summary, busy: false, stage: 'review' });
           void get().loadHistory();
           return;
         }
 
         await pushMutations(id, locationMutations, []);
-        const { summary } = await api<{ summary: PreVisitSummary }>(`/episodes/${id}/summary`);
+        const summary = await readEpisodeSummary(id);
         set({ summary, busy: false, stage: 'review' });
         void get().loadHistory();
       } catch (e) {
@@ -494,7 +501,7 @@ export const useSession = create<SessionState>((set, get) => {
     loadSummary: async () => {
       const { episodeId } = get();
       if (!episodeId) return;
-      const { summary } = await api<{ summary: PreVisitSummary }>(`/episodes/${episodeId}/summary`);
+      const summary = await readEpisodeSummary(episodeId);
       set({ summary });
     },
 

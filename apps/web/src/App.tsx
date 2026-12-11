@@ -44,6 +44,7 @@ export function App() {
     refusal,
     clarification,
     record,
+    episodeId,
     save,
     reset,
     summary,
@@ -258,8 +259,13 @@ export function App() {
           </EmptyState>
         )}
         {stage === "locate" && <BodyMap />}
-        {stage === "interview" && (
-          <div className="experience-layout">
+        {(stage === "interview" || (stage === "history" && returnStage === "interview")) && (
+          // Keep the current form's unsubmitted input while the user reads history.
+          <div
+            key={episodeId ?? "draft"}
+            className="experience-layout"
+            style={stage === "history" ? { display: "none" } : undefined}
+          >
             {/*
               What you already told us, in words. It used to read
               `Shoulder · right · deep` — raw enum values from the record, in the

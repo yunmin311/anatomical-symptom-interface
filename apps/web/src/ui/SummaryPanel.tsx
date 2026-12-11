@@ -1,15 +1,13 @@
 import { useState } from 'react';
 import { questionProgress, renderPlainText } from '@asi/shared';
+import type { PreVisitSummary } from '@asi/shared';
 import { useSession } from '../state/session.ts';
 import { RecordDetails } from './RecordDetails.tsx';
 import { FactList, StatusTag } from './primitives.tsx';
 import { formatDate, groupSummaryRows, statusPhrase } from './presentation.ts';
 
 export function SummaryPanel() {
-  const { summary, record, answers, startEditAnswer } = useSession();
-  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>(
-    'idle',
-  );
+  const { summary, record, answers, episodeId, startEditAnswer } = useSession();
   if (!summary) {
     const progress = questionProgress({ record, answers });
     return (
@@ -24,7 +22,8 @@ export function SummaryPanel() {
           saving, and the heading is left to be the heading.
         */}
         <p className="muted">
-          Nothing is saved yet. {progress.answered} of {progress.total} questions
+          {episodeId ? 'You are reviewing an episode you already saved.' : 'Nothing is saved yet.'}{' '}
+          {progress.answered} of {progress.total} questions
           answered.{' '}
           {progress.outstanding.length > 0
             ? `${progress.outstanding.length} questions are unanswered or uncertain. This record is incomplete.`
@@ -45,6 +44,11 @@ export function SummaryPanel() {
     );
   }
 
+  return <SavedSummary summary={summary} />;
+}
+
+export function SavedSummary({ summary }: { summary: PreVisitSummary }) {
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>('idle');
   // One plain-text payload for both the clipboard and the manual-copy fallback,
   // rendered by the domain so the copied text can never drift from the canonical
   // summary. The frontend must not re-implement this.
