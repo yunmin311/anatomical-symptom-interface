@@ -507,18 +507,59 @@ try {
     });
 
     await check(`a doctor-readable summary exists${at}`, async () => {
+      const draftWords = 'My right shoulder hurts deep inside when I reach up today.';
+      await page.getByLabel('What has been bothering you?').fill(draftWords);
+      await page.getByRole('button', { name: 'Locate on body map' }).click();
+      await page.locator('.location-workbench, .empty-state').waitFor();
+      const clarify = page.getByRole('button', { name: 'Show me the body map' });
+      if (await clarify.isVisible()) await clarify.click();
+      await page.getByRole('button', { name: /Outside of shoulder/ }).click();
+      await page.getByRole('button', { name: /Use this location/ }).click();
+      const form = page.locator('.interview-panel form');
+      await form.locator('input').first().check();
+      await form.getByRole('button', { name: 'Continue', exact: true }).click();
+      const pendingAnswer = form.getByLabel('I am not sure', { exact: true });
+      await pendingAnswer.check();
+      const question = await form.locator('legend').innerText();
       await openHealthMap(page);
       const details = page.locator('details.episode').first();
       await details.waitFor({ timeout: 15_000 });
-      await details.locator('summary').click();
-      const text = await page.locator('body').innerText();
-      assert(text.length > 200, 'the record detail rendered almost nothing');
-      // A summary must never read as a finding or a diagnosis.
-      assert(
-        !/diagnos(is|ed)\b/i.test(text) || /not a diagnosis/i.test(text),
-        'the record presented something as a diagnosis',
-      );
-      ok('record detail renders and does not read as a diagnosis');
+      await details.locator('summary').first().click();
+      const words = await details.locator('.episode__words').innerText();
+      const view = details.getByRole('button', { name: 'View saved summary' });
+      const writes = [];
+      const watch = (request) => {
+        if (new URL(request.url()).pathname.startsWith('/api/episodes') && request.method() !== 'GET')
+          writes.push(request.method());
+      };
+      page.on('request', watch);
+      const path = `/api/episodes/${savedEpisodeId}/summary`;
+      try {
+        if (width === 375) {
+          await page.route(`**${path}`, (route) => route.fulfill({ status: 503 }), { times: 1 });
+          await view.click();
+          await page.getByRole('alert').getByText('Your saved summary could not be loaded.').waitFor();
+        }
+        const open = width === 375 ? page.getByRole('button', { name: 'Try again' }) : view;
+        await Promise.all([
+          page.waitForResponse((r) => new URL(r.url()).pathname === path && r.ok()),
+          open.click(),
+        ]);
+        await page.getByRole('heading', { name: 'Pre-visit summary' }).waitFor();
+        const text = await page.locator('#summary-text').inputValue();
+        assert(text.includes(words) && /not a diagnosis/i.test(text), 'wrong or incomplete summary');
+        await page.getByRole('button', { name: 'Back to health map' }).click();
+        assert(await view.evaluate((el) => el === document.activeElement), 'lost the opened timeline entry');
+        await page.getByRole('button', { name: /Return to your record/ }).click();
+        assert(await form.locator('legend').innerText() === question, 'returned to another question');
+        assert(await pendingAnswer.isChecked(), 'lost the unsubmitted answer');
+        assert(await page.getByRole('progressbar').getAttribute('aria-valuenow') === '1', 'lost interview progress');
+        assert(await page.locator('.experience-context blockquote').innerText() === draftWords, 'lost the draft');
+        assert(writes.length === 0, 'reading the saved summary wrote to the episode');
+      } finally {
+        page.off('request', watch);
+      }
+      ok('read the saved episode summary and restored the pending interview answer');
     });
 
     await check(`no blank viewer and no overflow${at}`, async () => {
