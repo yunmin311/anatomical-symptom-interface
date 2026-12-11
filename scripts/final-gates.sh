@@ -31,6 +31,12 @@ done
 REPO=$(cd -P "$(dirname "$SOURCE")/.." && pwd)
 cd "$REPO"
 
+# Port ownership. Sourced rather than copied: this file, preview/preview.sh and
+# scripts/audit-serve.sh each had their own `kill -9 <whatever owns the port>`, so
+# the defect existed in three places and each fix would have been one of them.
+# shellcheck source=scripts/port-ownership.sh
+. "$REPO/scripts/port-ownership.sh"
+
 # --- ports. Distinct per process so two runs cannot cross-talk. ----------------
 API_PORT=${ASI_GATE_API_PORT:-8799}
 WEB_PORT=${ASI_GATE_WEB_PORT:-5199}
@@ -42,7 +48,14 @@ WEB_URL="http://127.0.0.1:$WEB_PORT"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/asi-gates-XXXXXX")
 DB="$WORK/gates.sqlite"
 EVIDENCE="$WORK/evidence"
-mkdir -p "$EVIDENCE"
+if [ -n "${ASI_GATE_EVIDENCE_ROOT:-}" ]; then
+  if ! mkdir -p -- "$ASI_GATE_EVIDENCE_ROOT" ||
+     ! EVIDENCE=$(mktemp -d "$ASI_GATE_EVIDENCE_ROOT/gates-$(date +%Y-%m-%d)-XXXXXX"); then
+    rmdir -- "$WORK"
+    exit 1
+  fi
+fi
+mkdir -p -- "$EVIDENCE" || exit 1
 
 # --- browser-gate tooling ------------------------------------------------------
 # playwright-core and a chromium build are large and are not a repo dependency.
@@ -104,22 +117,22 @@ cleanup() {
   local code=$?
   kill_group "$web_pgid"
   kill_group "$api_pgid"
-  # Belt and braces: anything still holding either port goes, whatever its parent.
+  # Belt and braces: anything still holding either port goes -- but only if it is
+  # ours. The original line killed whatever held the port, which on a shared
+  # machine means a gate run could kill an unrelated service it had just collided
+  # with. A leftover process of ours is a real cleanup problem and is still fatal
+  # to the run; someone else's is reported and left alone.
   for p in "$WEB_PORT" "$API_PORT"; do
-    pids=$(ss -lptnH "sport = :$p" 2>/dev/null | grep -oP 'pid=\K[0-9]+' | sort -u)
-    [ -n "$pids" ] && kill -9 $pids 2>/dev/null
+    asi_release_port "$p" "$REPO" || \
+      echo "  !! :$p is still held by a process this run did not start; left running" >&2
   done
   wait 2>/dev/null
-  # The scratch DATABASE is always deleted: it is health-shaped data and it is in
-  # a temp dir. The evidence logs are kept when something failed, because "the
-  # a11y gate failed" with no output is a report nobody can act on.
-  #
-  # ASI_GATE_KEEP=1 keeps them on a CLEAN run too. Without it there is no way to
-  # read a passing gate's own output, which is what `scripts/gate-debug.sh` is
-  # for — it copies the logs out afterwards, and on a clean run this line had
-  # already removed the directory it was copying from, so the tool silently did
-  # nothing exactly when everything was fine.
-  if [ "$code" -ne 0 ] || [ "$fails" -gt 0 ] || [ "${#SKIPPED[@]}" -gt 0 ] || [ "${ASI_GATE_KEEP:-0}" = "1" ]; then
+  rm -f -- "$DB" "$DB-wal" "$DB-shm" "$DB-journal"
+  if [ -n "${ASI_GATE_EVIDENCE_ROOT:-}" ]; then
+    rm -rf -- "$WORK"
+    echo
+    echo "gate output kept in: $EVIDENCE"
+  elif [ "$code" -ne 0 ] || [ "$fails" -gt 0 ] || [ "${#SKIPPED[@]}" -gt 0 ] || [ "${ASI_GATE_KEEP:-0}" = "1" ]; then
     echo
     echo "gate output kept in: $EVIDENCE"
   else
@@ -141,11 +154,15 @@ wait_for() {
 
 start_servers() {
   # A stale server from an earlier run would answer /api/health and make this run
-  # believe it passed against somebody else's process. Killing by PORT, because a
-  # cmdline pattern does not reliably match a detached `npx tsx` child.
+  # believe it passed against somebody else's process. Releasing the ports is still
+  # right -- but a stale server of OURS is released, and one of somebody else's is
+  # reported and refused rather than killed. The original comment said "killing by
+  # PORT, because a cmdline pattern does not reliably match a detached npx tsx
+  # child"; the ownership test is cwd OR cmdline OR a recorded pid, which covers
+  # that case and also covers the case where the port is not ours to take.
   for p in "$API_PORT" "$WEB_PORT"; do
-    pids=$(ss -lptnH "sport = :$p" 2>/dev/null | grep -oP 'pid=\K[0-9]+' | sort -u)
-    [ -n "$pids" ] && kill -9 $pids 2>/dev/null
+    asi_require_port_free "$p" "$REPO" || return 1
+    asi_release_port "$p" "$REPO" || return 1
   done
   sleep 1
 
@@ -291,6 +308,10 @@ run realgeom    node apps/web/test/real-geometry-browser.mjs
   run realall     node apps/web/test/real-geometry-all-browser.mjs
   run laterality node apps/web/test/laterality-browser.mjs
   run userflow   node apps/web/test/user-flow-browser.mjs
+# Locate continuity: one record across Body map / Anatomy maps / 3D, the
+# interview round trip, and the dead-3D fallback. Separate from the happy-path
+# flow because a surface that drops the selection passes every other gate.
+  run locateflow node apps/web/test/locate-continuity-browser.mjs
 # The paths where the product must REFUSE, ASK or DEGRADE. Separate from the happy-path
 # flow because each of these is a place where the cheapest implementation is to lie: a
 # midline scene that is really a left shoulder, an unavailable structure quietly replaced

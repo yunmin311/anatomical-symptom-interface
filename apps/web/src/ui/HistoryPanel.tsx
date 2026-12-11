@@ -1,14 +1,81 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { REGIONS } from "@asi/shared";
-import type { BodyRegion } from "@asi/shared";
-import { useSession } from "../state/session.ts";
+import type { BodyRegion, PreVisitSummary } from "@asi/shared";
+import { readEpisodeSummary, useSession } from "../state/session.ts";
 import { EmptyState, StatusTag } from "./primitives.tsx";
 import { BodyIndex } from "../anatomy/BodyIndex.tsx";
 import { RecordDetails } from "./RecordDetails.tsx";
+import { SavedSummary } from "./SummaryPanel.tsx";
 import { formatDate, sidePhrase, statusPhrase } from "./presentation.ts";
 import { presentSpatialHistory } from "./spatial-history.ts";
 
+type SummaryView =
+  | { id: string; status: "loading" | "error" }
+  | { id: string; status: "ready"; summary: PreVisitSummary };
+
 export function HistoryPanel() {
+  const [view, setView] = useState<SummaryView | null>(null);
+  const opener = useRef<HTMLButtonElement | null>(null);
+  const pending = useRef<AbortController | null>(null);
+  const showingSummary = view !== null;
+  useEffect(() => () => pending.current?.abort(), []);
+  useEffect(() => {
+    if (!showingSummary) opener.current?.focus();
+  }, [showingSummary]);
+
+  async function showSummary(id: string) {
+    pending.current?.abort();
+    const request = new AbortController();
+    pending.current = request;
+    setView({ id, status: "loading" });
+    try {
+      const summary = await readEpisodeSummary(id, request.signal);
+      if (!request.signal.aborted) setView({ id, status: "ready", summary });
+    } catch {
+      if (!request.signal.aborted) setView({ id, status: "error" });
+    }
+  }
+
+  return (
+    <>
+      <div hidden={showingSummary}>
+        <HistoryTimeline onViewSummary={(id, button) => {
+          opener.current = button;
+          void showSummary(id);
+        }} />
+      </div>
+      {view && (
+        <div className="review-layout">
+          <button
+            type="button"
+            autoFocus
+            className="btn btn--quiet"
+            onClick={() => {
+              pending.current?.abort();
+              setView(null);
+            }}
+          >
+            Back to health map
+          </button>
+          {view.status === "ready" && <SavedSummary summary={view.summary} />}
+          {view.status === "loading" && <p role="status">Loading your saved summary…</p>}
+          {view.status === "error" && (
+            <div role="alert">
+              <p>Your saved summary could not be loaded.</p>
+              <button type="button" className="btn" onClick={() => void showSummary(view.id)}>
+                Try again
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+function HistoryTimeline({ onViewSummary }: {
+  onViewSummary: (id: string, button: HTMLButtonElement) => void;
+}) {
   const { history, spatial, loadHistory, loadSpatialHistory, reopenEpisode } =
     useSession();
   const [filter, setFilter] = useState<BodyRegion | "all">("all");
@@ -311,6 +378,13 @@ export function HistoryPanel() {
                           <StatusTag>{statusPhrase(episode.status)}</StatusTag>
                         </summary>
                         <div className="episode__detail">
+                          <button
+                            type="button"
+                            className="btn btn--primary"
+                            onClick={(event) => onViewSummary(episode.id, event.currentTarget)}
+                          >
+                            View saved summary
+                          </button>
                           {(() => {
                             const own = openPlace?.episodes.find((e) => e.id === episode.id);
                             if (!openPlace) return null;

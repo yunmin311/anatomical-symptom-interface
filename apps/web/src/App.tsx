@@ -7,6 +7,7 @@ import { SafetyBanner } from "./ui/SafetyBanner.tsx";
 import { SummaryPanel } from "./ui/SummaryPanel.tsx";
 import { HistoryPanel } from "./ui/HistoryPanel.tsx";
 import { PageHeading, EmptyState } from "./ui/primitives.tsx";
+import { ShowcasePanel } from "./showcase/ShowcasePanel.tsx";
 import { useSession } from "./state/session.ts";
 import type { Stage } from "./state/session.ts";
 import { depthPhrase, sidePhrase } from "./ui/presentation.ts";
@@ -43,11 +44,19 @@ export function App() {
     refusal,
     clarification,
     record,
+    episodeId,
     save,
     reset,
     summary,
   } = useSession();
   const [returnStage, setReturnStage] = useState<Stage>("describe");
+  /*
+   * The Showcase panel is local UI on the describe screen, not a stage. It became a
+   * stage first, and that put "showcase" into the app's route vocabulary, its title
+   * map, its task-context line and the browser gates' navigation — all of it for
+   * something that is a panel beside a form.
+   */
+  const [showcase, setShowcase] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const previousStage = useRef(stage);
   useEffect(() => {
@@ -103,7 +112,9 @@ export function App() {
           title={
             summary && stage === "review"
               ? "A record to take with you"
-              : TITLES[stage]
+              : stage === "locate" && record.location.region === "shoulder" && record.location.side === "right"
+                ? "Right shoulder"
+                : TITLES[stage]
           }
         />
         {stage !== "history" && (
@@ -177,6 +188,20 @@ export function App() {
                 For symptom location and organisation. Not diagnosis or
                 treatment.
               </p>
+              {/*
+                The Showcase entry. It belongs beside the form because a case IS a
+                description to type — picking one fills this box and everything after
+                it is the ordinary product.
+              */}
+              <button
+                className="link"
+                aria-expanded={showcase}
+                aria-controls="showcase-panel"
+                data-testid="showcase-open"
+                onClick={() => setShowcase((open) => !open)}
+              >
+                Showcase cases for Right Shoulder
+              </button>
             </section>
             <aside className="entry-body" aria-label="Supported body areas">
               <BodyIndex />
@@ -187,6 +212,9 @@ export function App() {
               </p>
             </aside>
           </div>
+        )}
+        {stage === "describe" && showcase && (
+          <ShowcasePanel onClose={() => setShowcase(false)} />
         )}
         {stage === "unsupported" && (
           <div className="unsupported-layout">
@@ -233,8 +261,13 @@ export function App() {
           </EmptyState>
         )}
         {stage === "locate" && <BodyMap />}
-        {stage === "interview" && (
-          <div className="experience-layout">
+        {(stage === "interview" || (stage === "history" && returnStage === "interview")) && (
+          // Keep the current form's unsubmitted input while the user reads history.
+          <div
+            key={episodeId ?? "draft"}
+            className="experience-layout"
+            style={stage === "history" ? { display: "none" } : undefined}
+          >
             {/*
               What you already told us, in words. It used to read
               `Shoulder · right · deep` — raw enum values from the record, in the

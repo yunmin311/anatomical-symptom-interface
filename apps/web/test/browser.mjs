@@ -237,6 +237,7 @@ try {
   page.on('pageerror', (e) => errors.push(e.message));
   await check('Keyboard-only entry → location → details', async () => {
     await page.goto(url);
+    await page.getByRole('link', { name: 'Skip to content' }).waitFor({ state: 'attached' });
     await page.keyboard.press('Tab');
     assert.equal(
       await page.evaluate(() => document.activeElement?.textContent?.trim()),

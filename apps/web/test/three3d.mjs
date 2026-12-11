@@ -23,27 +23,58 @@ const bad = (m) => {
 };
 let n = 0;
 async function check(name, fn) {
+  const before = problems.length;
   await fn();
-  console.log(`PASS ${++n}: ${name}`);
+  if (problems.length === before) console.log(`PASS ${++n}: ${name}`);
 }
 
-async function reachLocate() {
-  await page.goto(url);
-  await page
+async function reachLocate(target = page) {
+  await target.goto(url);
+  await target
     .getByLabel('What has been bothering you?')
     .fill('my right shoulder rotator cuff hurts deep inside');
-  await page.getByRole('button', { name: 'Locate on body map' }).click();
-  await page.locator('.location-workbench, .empty-state').waitFor();
-  if (await page.getByRole('button', { name: 'Show me the body map' }).isVisible())
-    await page.getByRole('button', { name: 'Show me the body map' }).click();
-  await page.locator('.location-workbench').waitFor();
+  await target.getByRole('button', { name: 'Locate on body map' }).click();
+  await target.locator('.location-workbench, .empty-state').waitFor();
+  if (await target.getByRole('button', { name: 'Show me the body map' }).isVisible())
+    await target.getByRole('button', { name: 'Show me the body map' }).click();
+  await target.locator('.location-workbench').waitFor();
+}
+
+async function musclePixels(target, min, max = Infinity) {
+  const count = await target.waitForFunction(({ min, max }) => {
+    const canvas = document.querySelector('[data-testid="viewer-3d-canvas"] canvas');
+    if (!canvas) return false;
+    const sample = document.createElement('canvas');
+    sample.width = 160;
+    sample.height = 120;
+    const ctx = sample.getContext('2d');
+    ctx.drawImage(canvas, 0, 0, sample.width, sample.height);
+    const pixels = ctx.getImageData(0, 0, sample.width, sample.height).data;
+    let warm = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      const r = pixels[i];
+      const g = pixels[i + 1];
+      const b = pixels[i + 2];
+      if (r > 80 && r > g * 1.23 && g > b * 1.1) warm++;
+    }
+    return warm >= min && warm < max ? { warm } : false;
+  }, { min, max }, { timeout: 15000 });
+  return (await count.jsonValue()).warm;
+}
+
+function indicatedIds(target) {
+  return target.evaluate(async () => {
+    const { useSession } = await import('/src/state/session.ts');
+    return useSession.getState().record.location.userSelectedStructureIds;
+  });
 }
 
 try {
   await reachLocate();
 
   await check('3D surface is offered and a canvas is present', async () => {
-    await page.getByRole('radio', { name: '3D', exact: true }).check();
+    if (!await page.getByRole('radio', { name: '3D', exact: true }).isChecked())
+      bad('a right shoulder entry did not open the model');
     await page.locator('[data-testid="viewer-3d-canvas"]').waitFor();
     const canvas = page.locator('[data-testid="viewer-3d-canvas"] canvas');
     if (await canvas.count()) ok('WebGL canvas was created');
@@ -133,18 +164,97 @@ try {
     ok(`adapter + fixture manifest reachable (${result.manifestEntries} entries)`);
   });
 
-  await check('screenshot: 3D active', async () => {
+  await check('the main product draws the Atlas tissue colours before using a control', async () => {
+    const fullMuscle = await musclePixels(page, 150);
+    const stage = await page.getByTestId('viewer-3d-canvas').boundingBox();
+    const layers = await page.getByRole('group', { name: 'Anatomy layers' }).boundingBox();
+    if (!stage || !layers || stage.y > 180 || layers.x < stage.x + stage.width - 2 ||
+        layers.y + layers.height > page.viewportSize().height)
+      bad('the desktop model and its layer controls are not together on the first screen');
+    else ok(`desktop model begins at ${Math.round(stage.y)}px, layers end at ${Math.round(layers.y + layers.height)}px`);
     await page.screenshot({ path: `${out}/locate-3d-1440.png`, fullPage: false });
+    const muscle = page.getByRole('group', { name: 'Anatomy layers' }).getByRole('checkbox', { name: 'Muscle' });
+    await muscle.uncheck();
+    const hiddenMuscle = await musclePixels(page, 0, fullMuscle * 0.5);
+    await page.screenshot({ path: `${out}/locate-3d-muscle-off-1440.png`, fullPage: false });
+    await muscle.check();
+    await musclePixels(page, 150);
+    ok(`warm tissue pixels: ${fullMuscle} with muscle, ${hiddenMuscle} without`);
   });
 
-  await check('switching to the 2D map keeps the page usable', async () => {
-    await page.getByRole('radio', { name: '2D map' }).check();
+  await check('only an explicit indication can add a mapped Atlas structure to the record', async () => {
+    const viewer = page.getByTestId('viewer-3d');
+    const picker = viewer.getByRole('combobox', { name: 'Structure' });
+    const canvas = viewer.getByTestId('viewer-3d-canvas').locator('canvas');
+    const box = await canvas.boundingBox();
+    await canvas.click({ position: { x: box.width * 0.49, y: box.height * 0.55 } });
+    if (!(await picker.inputValue()).startsWith('bp3d:')) bad('the canvas did not pick a real Atlas mesh');
+    const pickedName = await picker.locator('option:checked').innerText();
+    await viewer.getByText(`Inspecting: ${pickedName}`, { exact: true }).waitFor();
+    if ((await indicatedIds(page)).length) bad('a canvas click recorded a structure without indication');
+    await picker.selectOption({ label: 'Right clavicle' });
+    await viewer.getByText('View only', { exact: true }).waitFor();
+    if (await viewer.getByRole('button', { name: 'Indicate this structure' }).count())
+      bad('a view-only Atlas structure can be indicated');
+    await picker.selectOption({ label: 'Acromial part of right deltoid' });
+    if ((await indicatedIds(page)).length) bad('inspection changed the record');
+    await viewer.getByRole('button', { name: 'Indicate this structure' }).click();
+    const expected = 'asi:shoulder.deltoid-acromial-part';
+    if ((await indicatedIds(page)).join() !== expected) bad('indication did not set the canonical ID');
+    await viewer.getByRole('button', { name: 'Remove indication' }).click();
+    if ((await indicatedIds(page)).length) bad('removing the indication did not clear it');
+  });
+
+  await check('the product Atlas stays readable at 375 and 768 px', async () => {
+    for (const width of [375, 768]) {
+      const narrow = await browser.newPage({ viewport: { width, height: 850 } });
+      try {
+        await reachLocate(narrow);
+        if (!await narrow.getByRole('radio', { name: '3D', exact: true }).isChecked())
+          bad(`${width}px: right shoulder did not start on the Atlas`);
+        await musclePixels(narrow, 150);
+        const stage = await narrow.getByTestId('viewer-3d-canvas').boundingBox();
+        if (stage && stage.y > 180) bad(`${width}px: model starts at ${stage.y}px`);
+        await narrow.screenshot({ path: `${out}/atlas-first-screen-${width}.png` });
+        if (!stage || stage.width < width * 0.75 || stage.height < 340)
+          bad(`${width}px: the model was reduced to a thumbnail`);
+        if (await narrow.evaluate(() => document.documentElement.scrollWidth > innerWidth))
+          bad(`${width}px: the Atlas introduced horizontal overflow`);
+        const canvas = narrow.getByTestId('viewer-3d-canvas');
+        await canvas.scrollIntoViewIfNeeded();
+        const workbench = await canvas.boundingBox();
+        const action = await narrow.locator('.location-footer').boundingBox();
+        if (workbench && action && action.y < workbench.y + workbench.height)
+          bad(`${width}px: the location action covers part of the model`);
+        await narrow.screenshot({ path: `${out}/locate-3d-${width}.png`, fullPage: true });
+      } finally {
+        await narrow.close();
+      }
+    }
+  });
+
+  await check('the Atlas leads to an explicit area choice without recording the inspection', async () => {
+    await page.getByRole('button', { name: 'Structures', exact: true }).click();
+    await page.getByRole('button', { name: 'Choose symptom area' }).click();
+    const firstArea = page.getByRole('button', { name: /Front of shoulder/ });
+    if (!await firstArea.evaluate((el) => el === document.activeElement)) bad('focus missed the area choices');
+    const next = page.getByRole('button', { name: /Use this location/ });
+    if (await next.isEnabled()) bad('opening the choices recorded an area');
+    await firstArea.press('Enter');
+    if (!await next.isEnabled()) bad('choosing an area did not enable continuation');
+    if ((await indicatedIds(page)).length) bad('the area shortcut recorded a structure');
+  });
+
+  // "Body map", not "2D map": the Viewer group gained the derived anatomy map, which
+  // made "2D map" ambiguous, so the schematic was renamed. See hit-zones.mjs.
+  await check('switching to the body map keeps the page usable', async () => {
+    await page.getByRole('radio', { name: 'Body map' }).check();
     await page.locator('[data-testid="bodymap-2d"]').waitFor();
     const hidden = await page.locator('[data-testid="bodymap-2d"]').evaluate((el) =>
       el.classList.contains('is-hidden'),
     );
-    if (hidden) bad('2D map stayed hidden after switching');
-    else ok('2D map is visible again');
+    if (hidden) bad('the body map stayed hidden after switching');
+    else ok('the body map is visible again');
   });
 
   await check('no page errors during 3D mount and teardown', async () => {

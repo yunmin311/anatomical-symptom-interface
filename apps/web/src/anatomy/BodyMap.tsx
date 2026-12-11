@@ -1,9 +1,19 @@
-import { useMemo, useState } from 'react';
-import { getStructure, REGIONS, TISSUE_LAYER_ORDER } from '@asi/shared';
-import type { Depth, Side, TissueLayer } from '@asi/shared';
+import { useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import {
+  getStructure,
+  REGIONS,
+  showcaseNote,
+  TISSUE_LAYER_ORDER,
+  isActiveShowcaseRegion,
+} from '@asi/shared';
+import type { BodyRegion, Depth, Side, TissueLayer } from '@asi/shared';
+import type { DerivedViewName } from '@asi/shared';
 import { anatomy, useSession } from '../state/session.ts';
 import { intentFromPick, reducePickToDraft } from './pick-intent.ts';
 import type { MapPoint, PickResult } from './types.ts';
+import type { WorkspaceStatus } from './workspace.ts';
+import { Derived2dShoulderMap } from './Derived2dShoulderMap.tsx';
 import {
   VIEW_H,
   VIEW_W,
@@ -18,11 +28,37 @@ import {
 import { REGION_DEFAULT_VIEW, VIEW_LABEL } from './svg2d.ts';
 import { sidePhrase } from '../ui/presentation.ts';
 import { Body3d } from './Body3d.tsx';
+import { ShoulderAtlas } from './ShoulderAtlas.tsx';
 import type { ViewName } from './types.ts';
 import { ChoiceGroup } from '../ui/primitives.tsx';
 
 type Inspector = 'area' | 'structures';
-type Surface = '3d' | '2d';
+type Surface = '3d' | '2d' | 'anatomy2d';
+
+/**
+ * Which product surface the workspace is showing.
+ *
+ * `2d` is the hand-authored body silhouette. `anatomy2d` is the derived
+ * orthographic shoulder map. They are separate because they answer different
+ * questions and neither replaces the other:
+ *
+ *   2d        where on the BODY -- an area, on a whole figure
+ *   anatomy2d what STRUCTURE -- the shoulder itself, with tissue layers
+ *
+ * `anatomy2d` is only offered for the showcase region, because derived views only
+ * exist where geometry was derived. Offering a body silhouette and calling it the
+ * anatomy view would be the dishonest version of this, and it is what the product
+ * used to do.
+ */
+const ANATOMY2D_REGION: BodyRegion = 'shoulder';
+
+/** Map the product's view vocabulary onto the derived renderer's. */
+const DERIVED_VIEW: Partial<Record<ViewName, DerivedViewName>> = {
+  anterior: 'front',
+  posterior: 'back',
+  lateral_left: 'left',
+  lateral_right: 'right',
+};
 
 const VIEW_OPTIONS: { value: ViewName; label: string }[] = [
   { value: 'anterior', label: 'Front' },
@@ -73,12 +109,7 @@ const DEPTH_EFFECT: Record<Depth, string> = {
   unknown: 'every layer is shown, because no depth has been established',
 };
 
-/**
- * 3D is offered on wide viewports only. A phone gets the 2D map by default: it
- * loads instantly, needs no GPU, and the whole point of the phone layout is
- * that the body is the first thing you see, not a canvas that has to warm up.
- * The toggle is always available, so this is a default and not a wall.
- */
+/** Initial surface for regions without the dedicated right shoulder Atlas. */
 function defaultSurface(): Surface {
   if (typeof window === 'undefined') return '2d';
   return window.innerWidth >= 900 ? '3d' : '2d';
@@ -117,16 +148,59 @@ export function BodyMap() {
   );
   const [pendingPoint, setPendingPoint] = useState<MapPoint | null>(location.point ?? null);
   const [inspector, setInspector] = useState<Inspector>('area');
+  const areaChoiceRef = useRef<HTMLButtonElement>(null);
   const [layer, setLayer] = useState('all');
-  const [surface, setSurface] = useState<Surface>(defaultSurface);
+  const [surface, setSurface] = useState<Surface>(() =>
+    location.region === 'shoulder' && location.side === 'right' ? '3d' : defaultSurface(),
+  );
   /**
    * Whether 3D is genuinely up. The 2D map is shown unless it is, so a failed
    * canvas cannot leave the panel blank: gating the map on the user's REQUEST
    * for 3D is exactly how both surfaces end up hidden at once.
    */
   const [threeDReady, setThreeDReady] = useState(false);
-  const showThreeD = surface === '3d' && threeDReady;
+  const [threeDStatus, setThreeDStatus] = useState<WorkspaceStatus | null>(null);
   const [announced, setAnnounced] = useState('');
+  /**
+   * Whether the showcase region's derived anatomy map is available at all.
+   *
+   * Checked from the region rather than the viewport, so it is a property of what
+   * was built instead of a screen-size guess. A frozen region simply has no
+   * derived views, and the toggle is not offered rather than offered and failing.
+   */
+  /*
+    Derived views exist for the region this build is being worked on, so the gate is
+    read from `showcase-scope` rather than restated here.
+
+    It was a hardcoded `'shoulder'` in this file while `showcase-scope.ts` held the
+    authoritative list -- two answers to one question, and the component's copy was
+    the one that would have been edited first when a region was added. A toggle that
+    is present and then fails is worse than one that is not there, so the condition
+    that hides it has to be the single declared one.
+  */
+  const hasDerivedViews = location.region === ANATOMY2D_REGION && isActiveShowcaseRegion(location.region);
+  const derivedView: DerivedViewName = DERIVED_VIEW[view] ?? 'front';
+  const hasShoulderAtlas = hasDerivedViews && location.side === 'right';
+  const atlasRequested = hasShoulderAtlas && surface === '3d';
+
+  const showThreeD = surface === '3d' && threeDReady;
+  /**
+   * A 3D failure the user can actually read. The workspace reports the reason
+   * inside the 3D host, which unmounts with the surface switch — so the only
+   * surviving witness is this note. Derived from the last status, so retrying
+   * 3D clears it by replacing the status rather than by forgetting.
+   */
+  const threeDFellBack =
+    !showThreeD &&
+    threeDStatus !== null &&
+    threeDStatus.mode === '2d' &&
+    threeDStatus.ready &&
+    threeDStatus.fallbackReason !== null &&
+    threeDStatus.fallbackReason !== 'user-choice';
+  /** The derived anatomy map, when it is the requested surface and has views. */
+  const showDerived = surface === 'anatomy2d' && hasDerivedViews;
+  /** The hand-authored body silhouette: the area picker, and every fallback. */
+  const showSchematic = !showThreeD && !showDerived;
 
   const candidates = record.consideredStructures;
   const selected = location.userSelectedStructureIds;
@@ -244,6 +318,102 @@ export function BodyMap() {
     setAnnounced(effect.announce);
   }
 
+  function reportThreeDStatus(next: WorkspaceStatus) {
+    setThreeDReady(next.mode === '3d');
+    setThreeDStatus(next);
+    const gaveUp =
+      next.mode === '2d' && next.ready &&
+      next.fallbackReason !== null && next.fallbackReason !== 'user-choice';
+    if (gaveUp) {
+      setSurface((current) => (current === '3d' ? '2d' : current));
+      setAnnounced(next.message ?? 'The 3D view could not start, so the body map is being used instead.');
+    }
+  }
+
+  const orientation = (
+    <div className="orientation">
+      <div className="orientation__where">
+        <span className="eyebrow">
+          {recorded ? 'Your recorded location' : 'Suggested starting area'}
+        </span>
+        <h2 className="orientation__region">{region.label}</h2>
+        <p className="orientation__state">
+          <span>{sidePhrase(location.side)}</span>
+          <span aria-hidden="true"> · </span>
+          <span>
+            {location.depth === 'unknown'
+              ? 'Depth not established'
+              : DEPTH_OPTIONS.find((d) => d.value === location.depth)?.label}
+          </span>
+          <span aria-hidden="true"> · </span>
+          <span>{VIEW_LABEL[view]}</span>
+        </p>
+      </div>
+      <blockquote className="orientation__words">{location.userPhrase}</blockquote>
+      <div className="orientation__source">
+        <span className="small">
+          {orchestratorKind === 'model'
+            ? 'Model suggestion'
+            : 'Offline rules suggestion'}{' '}
+          · please check
+        </span>
+        <button className="link" onClick={() => setStage('describe')}>
+          Edit description
+        </button>
+      </div>
+    </div>
+  );
+
+  const viewerToolbar = (
+    <div className="viewer-toolbar">
+      <div className="viewer-toolbar__views">
+        <ChoiceGroup
+          label="Body view"
+          value={view}
+          options={VIEW_OPTIONS}
+          onChange={changeView}
+        />
+        <ChoiceGroup
+          label="Viewer"
+          value={surface}
+          options={[
+            { value: '3d', label: '3D' },
+            // The derived anatomy map is offered only where it exists. A
+            // toggle that is present and then fails is worse than one that
+            // is not there.
+            ...(hasDerivedViews
+              ? [{ value: 'anatomy2d' as const, label: 'Anatomy maps' }]
+              : []),
+            { value: '2d', label: 'Body map' },
+          ]}
+          onChange={(next) => {
+            setSurface(next);
+            setAnnounced(
+              next === '3d'
+                ? 'Showing the 3D viewer. The other maps are always available.'
+                : next === 'anatomy2d'
+                  ? 'Showing the anatomy maps. You can switch layers and tap a structure.'
+                  : 'Showing the body map, for choosing an area.',
+            );
+          }}
+        />
+      </div>
+      {/*
+        The mode label is the second most important fact on this screen, so
+        it is a real element with real weight — not a caption that happened
+        to be there.
+
+        It used to read "3D · fixture volumes" above real CC-BY BodyParts3D
+        geometry. That was not a stale label, it was a false statement: it
+        told the user the anatomy they were looking at was placeholder,
+        which is the one thing the product's strongest asset is not.
+      */}
+      <p className="viewer-toolbar__label" data-testid="surface-label">
+        {atlasRequested ? 'Right shoulder atlas' : showThreeD ? 'Real 3D anatomy' : showDerived ? 'Anatomy maps · BodyParts3D' : 'Body map'}
+      </p>
+    </div>
+  );
+
   return (
     <section className="location-workbench" aria-label="Anatomical workspace">
       {/*
@@ -251,37 +421,7 @@ export function BodyMap() {
         looking at", so it is the largest text on this screen — which it was not,
         while the page heading outranked it by a wide margin.
       */}
-      <div className="orientation">
-        <div className="orientation__where">
-          <span className="eyebrow">
-            {recorded ? 'Your recorded location' : 'Suggested starting area'}
-          </span>
-          <h2 className="orientation__region">{region.label}</h2>
-          <p className="orientation__state">
-            <span>{sidePhrase(location.side)}</span>
-            <span aria-hidden="true"> · </span>
-            <span>
-              {location.depth === 'unknown'
-                ? 'Depth not established'
-                : DEPTH_OPTIONS.find((d) => d.value === location.depth)?.label}
-            </span>
-            <span aria-hidden="true"> · </span>
-            <span>{VIEW_LABEL[view]}</span>
-          </p>
-        </div>
-        <blockquote className="orientation__words">{location.userPhrase}</blockquote>
-        <div className="orientation__source">
-          <span className="small">
-            {orchestratorKind === 'model'
-              ? 'Model suggestion'
-              : 'Offline rules suggestion'}{' '}
-            · please check
-          </span>
-          <button className="link" onClick={() => setStage('describe')}>
-            Edit description
-          </button>
-        </div>
-      </div>
+      {!atlasRequested && orientation}
 
       {/*
         The bench grid opens HERE rather than after the controls, so side and
@@ -296,81 +436,65 @@ export function BodyMap() {
         can change about it".
       */}
       <div className="location-workbench__grid">
-        <div className={`viewer-panel${showThreeD ? ' viewer-panel--3d' : ''}`}>
-          <div className="viewer-toolbar">
-            <div className="viewer-toolbar__views">
-              <ChoiceGroup
-                label="Body view"
-                value={view}
-                options={VIEW_OPTIONS}
-                onChange={changeView}
-              />
-              <ChoiceGroup
-                label="Viewer"
-                value={surface}
-                options={[
-                  { value: '3d', label: '3D' },
-                  { value: '2d', label: '2D map' },
-                ]}
-                onChange={(next) => {
-                  setSurface(next);
-                  setAnnounced(
-                    next === '3d'
-                      ? 'Showing the 3D viewer. The 2D map is always available.'
-                      : 'Showing the 2D body map.',
-                  );
-                }}
-              />
-            </div>
-            {/*
-              The mode label is the second most important fact on this screen, so
-              it is a real element with real weight — not a caption that happened
-              to be there.
-
-              It used to read "3D · fixture volumes" above real CC-BY BodyParts3D
-              geometry. That was not a stale label, it was a false statement: it
-              told the user the anatomy they were looking at was placeholder,
-              which is the one thing the product's strongest asset is not.
-            */}
-            <p className="viewer-toolbar__label" data-testid="surface-label">
-              {showThreeD ? 'Real 3D anatomy' : 'Schematic 2D map'}
-            </p>
-          </div>
+        <div className={`viewer-panel${showThreeD ? ' viewer-panel--3d' : ''}${atlasRequested ? ' viewer-panel--atlas' : ''}`}>
+          {!atlasRequested && viewerToolbar}
           <div className="viewer-canvas">
-            <div className="viewer-caption" hidden={showThreeD}>
+            <div className="viewer-caption" hidden={showThreeD || showDerived || atlasRequested}>
               <span className="eyebrow">Schematic</span>
               <strong>{region.label}</strong>
               <span>{VIEW_LABEL[view]}</span>
             </div>
-            <Body3d
-              active={surface === '3d'}
-              side={location.side}
-              region={location.region}
-              onPick={handlePick}
-              onStatus={(next) => {
-                setThreeDReady(next.mode === '3d');
-                // Only a real failure moves the toolbar. The workspace emits a
-                // "not ready yet" status while mounting, and treating that as a
-                // failure would cancel the mount that was still in flight.
-                const gaveUp =
-                  next.mode === '2d' &&
-                  next.ready &&
-                  next.fallbackReason !== null &&
-                  next.fallbackReason !== 'user-choice';
-                if (gaveUp) setSurface((current) => (current === '3d' ? '2d' : current));
-              }}
-            />
+            {atlasRequested && (
+              <ShoulderAtlas
+                toolbar={viewerToolbar}
+                preset={derivedView}
+                indicatedIds={selected}
+                onIndicate={select}
+                onRemove={deselect}
+                onChooseArea={() => {
+                  // The Structures tab unmounts the area buttons. Mount them before moving focus.
+                  flushSync(() => setInspector('area'));
+                  areaChoiceRef.current?.focus();
+                }}
+                onStatus={reportThreeDStatus}
+              />
+            )}
+            {!hasShoulderAtlas && (
+              <Body3d
+                active={surface === '3d'}
+                side={location.side}
+                region={location.region}
+                onPick={handlePick}
+                onStatus={reportThreeDStatus}
+              />
+            )}
             {/*
-              The 2D map stays mounted even when 3D has the surface, so a context
-              loss has something to fall back to and the region controls never
-              depend on a canvas being alive.
+              THE DERIVED ANATOMY MAP. Real BodyParts3D orthographic renders with a
+              hit grid, so a tap in 2D resolves to the same structure a click in 3D
+              does. This is the first 2D surface in the product that can indicate a
+              STRUCTURE; the schematic below can only indicate an area.
+            */}
+            {showDerived && (
+              <Derived2dShoulderMap
+                view={derivedView}
+                selectedCanonicalIds={selected}
+                onAnnounce={setAnnounced}
+                onSelect={({ canonicalAsiId }) => {
+                  if (canonicalAsiId) select(canonicalAsiId);
+                }}
+              />
+            )}
+            {/*
+              The body map stays mounted even when another surface has it, so a
+              context loss has something to fall back to and the region controls
+              never depend on a canvas being alive.
             */}
             <svg
               viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
-              className={`bodymap__svg${showThreeD ? ' is-hidden' : ''}`}
+              className={`bodymap__svg${showThreeD || showDerived || atlasRequested ? ' is-hidden' : ''}`}
               data-testid="bodymap-2d"
               role="img"
-              aria-hidden={showThreeD ? 'true' : undefined}
+              aria-hidden={showThreeD || atlasRequested ? 'true' : undefined}
               aria-label={`${region.label}, schematic ${VIEW_LABEL[view].toLowerCase()} view. Use the area buttons for keyboard selection.`}
               onClick={handleMapClick}
             >
@@ -422,11 +546,18 @@ export function BodyMap() {
               up — the one surface where a tap on real geometry is how a structure
               is chosen, and where there is no zone to tap near.
             */}
-            <span className="canvas-instruction">
-              {showThreeD
-                ? 'Tap a structure to indicate where you mean. The area buttons below always work.'
-                : 'Tap near an area, or use the buttons. A pin marks an approximate point.'}
-            </span>
+            {/*
+              Hidden on the derived map, which carries its own truth line. Both
+              would sit at the bottom of the same stage and overlap, and the
+              derived map's version is the one that names what it actually is.
+            */}
+            {!showDerived && !atlasRequested && (
+              <span className="canvas-instruction">
+                {showThreeD
+                  ? 'Tap a structure to indicate where you mean. The area buttons below always work.'
+                  : 'Tap near an area, or use the buttons. A pin marks an approximate point.'}
+              </span>
+            )}
           </div>
           <p className="sr-only" role="status">
             {announced}
@@ -436,7 +567,7 @@ export function BodyMap() {
               The legend describes the 2D map's marks. Above a 3D viewer it was
               describing marks that are not on screen, so it is 2D-only now.
             */}
-            {!showThreeD && (
+            {!showThreeD && !showDerived && !atlasRequested && (
               <ul className="map-legend" aria-label="Map legend">
                 <li>
                   <span className="legend-mark legend-mark--candidate" />
@@ -471,12 +602,23 @@ export function BodyMap() {
                   Real anatomy geometry, shown for orientation. Indicating a
                   structure says where you mean — never what is involved.
                 </>
+              ) : showDerived ? (
+                <>
+                  Real anatomy, rendered from BodyParts3D and labelled in plain
+                  language. Indicating a structure says where you mean — never
+                  what is involved.
+                </>
               ) : (
                 <>
                   A schematic. It locates an area; it does not show tissue.
                 </>
               )}
             </p>
+            {threeDFellBack && threeDStatus?.message && (
+              <p className="small viewer-foot__fallback" data-testid="surface-fallback-note">
+                {threeDStatus.message} The area buttons below still work.
+              </p>
+            )}
           </div>
         </div>
         {/*
@@ -494,6 +636,7 @@ export function BodyMap() {
           user reported a feeling and the viewer is showing a slice.
         */}
         <div className="location-controls">
+          {atlasRequested && orientation}
           <ChoiceGroup
             label="Which side"
             value={location.side}
@@ -510,25 +653,35 @@ export function BodyMap() {
             onChange={(next) => {
               setDepth(next);
               setAnnounced(
-                next === 'unknown'
-                  ? 'Depth not established, so every layer is shown'
-                  : `Depth set: ${DEPTH_OPTIONS.find((d) => d.value === next)?.hint}`,
+                atlasRequested
+                  ? `Depth: ${DEPTH_OPTIONS.find((d) => d.value === next)?.label}`
+                  : next === 'unknown'
+                    ? 'Depth not established, so every layer is shown'
+                    : `Depth set: ${DEPTH_OPTIONS.find((d) => d.value === next)?.hint}`,
               );
             }}
           />
-          <p className="location-controls__effect" data-testid="depth-effect">
-            <span className="eyebrow">What that shows you</span>
-            {DEPTH_EFFECT[location.depth]}. Depth is how the feeling reads, not a
-            tissue — it changes what you can see, never what the record claims is
-            involved.
-          </p>
-          <ul className="location-controls__layers" aria-label="Layers currently shown">
-            {TISSUE_LAYER_ORDER.filter((l) => visibleLayers.includes(l)).map((l) => (
-              <li key={l} data-testid={`visible-layer-${l}`}>
-                {l}
-              </li>
-            ))}
-          </ul>
+          {atlasRequested ? (
+            <p className="location-controls__effect" data-testid="depth-effect">
+              Describe how the discomfort feels. Use Anatomy layers to change what the model shows.
+            </p>
+          ) : (
+            <>
+              <p className="location-controls__effect" data-testid="depth-effect">
+                <span className="eyebrow">What that shows you</span>
+                {DEPTH_EFFECT[location.depth]}. Depth is how the feeling reads, not a
+                tissue — it changes what you can see, never what the record claims is
+                involved.
+              </p>
+              <ul className="location-controls__layers" aria-label="Layers currently shown">
+                {TISSUE_LAYER_ORDER.filter((layer) => visibleLayers.includes(layer)).map((layer) => (
+                  <li key={layer} data-testid={`visible-layer-${layer}`}>
+                    {layer}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
         </div>
         <aside className="location-inspector" aria-label="Location tools">
           <div className="inspector-switch" role="group" aria-label="Location tools">
@@ -562,6 +715,7 @@ export function BodyMap() {
                     return (
                       <button
                         key={sub.id}
+                        ref={sub.id === (pendingSub ?? region.subRegions[0]?.id) ? areaChoiceRef : undefined}
                         className={`subregion-option${isRecorded ? ' is-recorded' : ''}`}
                         aria-pressed={pendingSub === sub.id}
                         onClick={() => chooseSub(sub.id)}
@@ -757,7 +911,9 @@ export function BodyMap() {
               <span className="small">
                 {selected.length > 0
                   ? `${selected.length} structure${selected.length === 1 ? '' : 's'} indicated, waiting on an area.`
-                  : 'Use the buttons, or tap near an area.'}
+                  : atlasRequested
+                    ? 'Choose the closest area under Area & pin.'
+                    : 'Use the buttons, or tap near an area.'}
               </span>
             </p>
           )}
@@ -769,6 +925,27 @@ export function BodyMap() {
           ? `${region.subRegions.find((s) => s.id === pendingSub)?.label ?? pendingSub} · ${selected.length} visual structure selection${selected.length === 1 ? '' : 's'} · ${pendingPoint ? 'pin placed' : 'no pin'}`
           : `No area chosen yet · ${selected.length} visual structure selection${selected.length === 1 ? '' : 's'} · ${pendingPoint ? 'pin placed' : 'no pin'}`}
       </p>
+      {/*
+        The ids themselves, not the count.
+
+        This exists because the browser gate had no way to read what a 2D tap
+        actually recorded. It looked for `.candidate-item--selected`, which only
+        renders for TOOL SUGGESTIONS -- a structure the user indicates from the
+        anatomy map goes straight into `location.userSelectedStructureIds` and
+        appears in no list. So the gate's "what was recorded is canonical, never
+        bp3d" check ran over an empty array, and `[].every(...)` is true. A real
+        raw `bp3d:` id reaching the record would have passed.
+
+        sr-only, so it adds nothing visible, and it is the same array the record is
+        written from rather than a second copy maintained for the test.
+      */}
+      <ul className="sr-only" data-testid="selected-structure-ids">
+        {selected.map((id) => (
+          <li key={id} data-testid={`selected-id-${id}`}>
+            {id}
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

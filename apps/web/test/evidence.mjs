@@ -45,8 +45,9 @@ for (const width of [1440, 768, 375]) {
   const page = await context.newPage();
   page.on('pageerror', (e) => problems.push(`[${width}] page error: ${e.message}`));
 
-  // 2D map, the default on a phone and the fallback everywhere.
+  // 2D map, available from the viewer controls and as the 3D fallback.
   await reachLocate(page);
+  await page.getByRole('radio', { name: 'Body map', exact: true }).check();
   await page.locator('.subregion-option', { hasText: 'Front of shoulder' }).first().click();
   await shot(page, `p1-locate-2d-${width}`);
 
@@ -191,10 +192,14 @@ for (const width of [1440, 768, 375]) {
   if (await threeD.count()) {
     if (!(await threeD.isChecked())) await threeD.check();
     const canvas = page.locator('[data-testid="viewer-3d-canvas"] canvas').first();
-    if (await canvas.count()) {
-      await page.waitForTimeout(900);
+    try {
+      await canvas.waitFor({ timeout: 15000 });
+      await page.waitForFunction(() => {
+        const canvas = document.querySelector('[data-testid="viewer-3d-canvas"] canvas');
+        return canvas && canvas.width > 300 && canvas.height > 150;
+      }, { timeout: 15000 });
       await shot(page, `p1-locate-3d-${width}`);
-    } else {
+    } catch {
       problems.push(`[${width}] 3D offered but no canvas`);
     }
   }
@@ -216,7 +221,7 @@ for (const width of [1440, 768, 375]) {
   const page = await context.newPage();
   await reachLocate(page);
   await page.waitForTimeout(2200);
-  const banner = await page.locator('[data-testid="viewer-fallback"]').textContent().catch(() => null);
+  const banner = await page.getByTestId('surface-fallback-note').textContent({ timeout: 5000 }).catch(() => null);
   if (!banner) problems.push('fallback: no explanation shown');
   if (!(await page.locator('[data-testid="bodymap-2d"]').isVisible()))
     problems.push('fallback: 2D map not visible');

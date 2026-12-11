@@ -51,6 +51,8 @@ import { CAMERA_PRESETS, normalize, type PresetName } from './camera-presets.ts'
 import type { AtlasState } from './atlas-state.ts';
 import { deriveContext, type ContextClass, type ContextInput } from './context.ts';
 
+export const RIGHT_SHOULDER_ATLAS_ROOT = '/anatomy/atlas/shoulder/right/';
+
 /** The atlas manifest's per-structure shape, as far as the renderer uses it. */
 export interface ManifestStructure {
   id: string;
@@ -139,6 +141,7 @@ export class AtlasScene {
   manifest: AtlasManifest | null = null;
   presentations = new Map<string, StructurePresentation>();
   private nodes = new Map<string, THREE.Object3D>();
+  private readonly structureIds = new WeakMap<THREE.Object3D, string>();
   private materials = new Map<string, THREE.Material>();
   private bodyNode: THREE.Object3D | null = null;
   private bodyMaterial: THREE.Material | null = null;
@@ -146,6 +149,7 @@ export class AtlasScene {
   private readonly pointer = new THREE.Vector2();
   private frameHandle: number | null = null;
   private disposed = false;
+  private readonly loadController = new AbortController();
   private clipPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0);
   private sectionBounds = { min: new THREE.Vector3(), max: new THREE.Vector3() };
 
@@ -224,7 +228,9 @@ export class AtlasScene {
     // The ATLAS manifest, by name. Never `manifest.json`: that filename in this
     // directory is the canonical asset contract and the viewer has no business
     // reading it.
-    const manifest = (await fetch(`${this.opts.assetRoot}atlas-manifest.json`).then((r) => {
+    const manifest = (await fetch(`${this.opts.assetRoot}atlas-manifest.json`, {
+      signal: this.loadController.signal,
+    }).then((r) => {
       if (!r.ok) throw new Error(`atlas manifest ${r.status}`);
       return r.json();
     })) as AtlasManifest;
@@ -243,15 +249,14 @@ export class AtlasScene {
       this.presentations.set(s.id, presentationFor(s as never));
     }
 
-    const atlas = await loader.loadAsync(`${this.opts.assetRoot}${manifest.atlas.file}`);
-    this.adopt(atlas.scene);
+    const atlas = await this.loadModel(loader, manifest.atlas.file);
+    this.adopt(atlas);
 
     // The body context is optional. If it fails to load the shoulder is still
     // usable; refusing to show the region because the context shell is missing
     // would be a worse failure than showing a region without a body.
     try {
-      const body = await loader.loadAsync(`${this.opts.assetRoot}${manifest.bodyContext.file}`);
-      this.bodyNode = body.scene;
+      this.bodyNode = await this.loadModel(loader, manifest.bodyContext.file);
       this.bodyMaterial = new THREE.MeshStandardMaterial({
         color: new THREE.Color('#cdb4a4'),
         roughness: 0.85,
@@ -272,6 +277,7 @@ export class AtlasScene {
       this.scene.add(this.bodyNode);
       this.bodyRadius = this.radiusOf(this.bodyNode) || 0.9;
     } catch (err) {
+      if (this.disposed) throw err;
       console.warn('[atlas] body context unavailable', err);
     }
 
@@ -279,6 +285,18 @@ export class AtlasScene {
     this.applyClippingBounds();
     this.controls.minDistance = this.policy.minDistance;
     this.controls.maxDistance = this.bodyRadius * 4;
+  }
+
+  private async loadModel(loader: GLTFLoader, file: string): Promise<THREE.Group> {
+    const { scene } = await loader.loadAsync(`${this.opts.assetRoot}${file}`);
+    if (!this.disposed) return scene;
+    scene.traverse((node) => {
+      if (!(node instanceof THREE.Mesh)) return;
+      node.geometry.dispose();
+      const materials = Array.isArray(node.material) ? node.material : [node.material];
+      for (const material of materials) material.dispose();
+    });
+    throw new DOMException('Atlas viewer was closed', 'AbortError');
   }
 
   /**
@@ -307,6 +325,7 @@ export class AtlasScene {
       if (!key) return;
       if (id) byUserData += 1;
       this.nodes.set(key, o);
+      this.structureIds.set(o, key);
       const mesh = o as THREE.Mesh;
       if (mesh.isMesh) {
         mesh.castShadow = false;
@@ -544,9 +563,9 @@ export class AtlasScene {
   /* ---------------------------------------------------------------- camera */
 
   /** Frame the whole body. The viewer must never open on a floating shoulder. */
-  frameBody(): void {
+  frameBody(preset: PresetName = 'front'): void {
     this.setFraming('body');
-    this.flyTo(new THREE.Vector3(0, 0, 0), this.bodyRadius * 2.1, 'front');
+    this.flyTo(new THREE.Vector3(0, 0, 0), this.bodyRadius * 2.1, preset);
   }
 
   /** Frame the shoulder region. */
@@ -625,8 +644,10 @@ export class AtlasScene {
     };
 
     el.addEventListener('pointerdown', (ev) => {
-      downAt = { x: ev.clientX, y: ev.clientY };
+      downAt = ev.isPrimary && ev.button === 0 ? { x: ev.clientX, y: ev.clientY } : null;
     });
+
+    el.addEventListener('pointercancel', () => { downAt = null; });
 
     el.addEventListener('pointerup', (ev) => {
       if (!downAt) return;
@@ -654,11 +675,11 @@ export class AtlasScene {
     this.raycaster.setFromCamera(this.pointer, this.camera);
     const hits = this.raycaster.intersectObjects([...this.nodes.values()], true);
     for (const hit of hits) {
-      if (!hit.object.visible) continue;
-      let o: THREE.Object3D | null = hit.object;
-      while (o) {
-        if (this.nodes.has(o.name)) return o.name;
-        o = o.parent;
+      let object: THREE.Object3D | null = hit.object;
+      while (object?.visible) {
+        const id = this.structureIds.get(object);
+        if (id && this.nodes.get(id) === object) return id;
+        object = object.parent;
       }
     }
     return null;
@@ -713,6 +734,7 @@ export class AtlasScene {
 
   dispose(): void {
     this.disposed = true;
+    this.loadController.abort();
     if (this.frameHandle !== null) cancelAnimationFrame(this.frameHandle);
     this.controls.dispose();
     this.scene.traverse((o) => {
